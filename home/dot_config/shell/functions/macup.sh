@@ -40,6 +40,7 @@ macup() {
     local install_all=false
     local auto_restart=false
     local assume_yes=false
+    local update_failed=false
 
     # Parse arguments
     while [[ $# -gt 0 ]]; do
@@ -86,6 +87,25 @@ macup() {
         return 1
     fi
 
+    _macup_finish() {
+        echo "🎉 macup complete!"
+        if [[ "${dry_run}" != "true" && "${update_failed}" != "true" ]]; then
+            if ! command -v log_hint >/dev/null 2>&1; then
+                local log_file
+                log_file="$(dirname "${BASH_SOURCE[0]}")/log.sh"
+                if [ -f "${log_file}" ]; then
+                    # shellcheck source=/dev/null
+                    . "${log_file}"
+                fi
+            fi
+            if command -v log_hint >/dev/null 2>&1; then
+                log_hint "Next: run 'czu' to update and apply your dotfiles"
+            else
+                printf "%s\n" "Next: run 'czu' to update and apply your dotfiles"
+            fi
+        fi
+    }
+
     # Prompt for the sudo password at most once per run. sudo caches the
     # credentials, so any later `sudo ...` call within the cache window won't
     # prompt again. If an earlier step (e.g. brewup upgrading a cask like Edge)
@@ -119,7 +139,9 @@ macup() {
         local -a brew_args=()
         [[ "${dry_run}" == "true" ]] && brew_args+=("--dry-run")
         [[ "${assume_yes}" == "true" ]] && brew_args+=("--greedy")
-        brewup "${brew_args[@]}"
+        if ! brewup "${brew_args[@]}"; then
+            update_failed=true
+        fi
     else
         echo "⚠️  brewup is not available; skipping Homebrew step"
     fi
@@ -142,6 +164,7 @@ macup() {
                 if _macup_prime_sudo; then
                     if ! sudo mas upgrade; then
                         echo "⚠️  Some Mac App Store apps may have failed to upgrade"
+                        update_failed=true
                     fi
                 else
                     echo "ℹ️  Could not obtain sudo privileges; skipping Mac App Store upgrade."
@@ -168,7 +191,7 @@ macup() {
     if [ -z "${available}" ]; then
         echo "✅ No Apple software updates available!"
         echo
-        echo "🎉 macup complete!"
+        _macup_finish
         return 0
     fi
 
@@ -213,7 +236,7 @@ macup() {
     if [[ "${proceed}" != "true" ]]; then
         echo "⏭️  Skipped Apple software updates."
         echo
-        echo "🎉 macup complete!"
+        _macup_finish
         return 0
     fi
 
@@ -233,7 +256,7 @@ macup() {
 
     echo "✅ Apple software updates complete!"
     echo
-    echo "🎉 macup complete!"
+    _macup_finish
 }
 
 # If script is executed directly (not sourced), run the function

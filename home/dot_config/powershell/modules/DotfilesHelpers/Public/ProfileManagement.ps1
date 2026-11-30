@@ -39,6 +39,7 @@ function Show-Aliases {
     Write-Host "dex     - docker exec -it"
 
     Write-Host "`n=== Chezmoi ===" -ForegroundColor Cyan
+    Write-Host "czu/czup              - Update and apply dotfiles"
     Write-Host "Reset-ChezmoiScripts  - Clear script state to re-run scripts"
     Write-Host "Reset-ChezmoiEntries  - Clear entry state to reprocess files"
 

@@ -35,6 +35,14 @@ Describe "aliases.ps1 file" -Tag "Unit" {
         $script:AliasesPath | Should -Exist
     }
 
+    Describe "Chezmoi aliases" -Tag "Unit" {
+        It "alias 'czup' should map to Update-Chezmoi" {
+            $a = Get-Alias czup -ErrorAction SilentlyContinue
+            $a | Should -Not -BeNullOrEmpty
+            $a.Definition | Should -Be 'Update-Chezmoi'
+        }
+    }
+
     It "Should have valid PowerShell syntax" {
         $errors = $null
         [System.Management.Automation.Language.Parser]::ParseFile(

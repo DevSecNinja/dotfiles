@@ -74,6 +74,13 @@ Describe "Winget Upgrade Functions" -Tag "Unit" {
 
             { Test-WingetUpdates -UseWingetModule $false -WarningAction SilentlyContinue } | Should -Not -Throw
         }
+
+        It "throws on missing winget when failure reporting is requested" {
+            Mock Get-Command { $null } -ParameterFilter { $Name -eq 'winget' } -ModuleName DotfilesHelpers
+            Mock Get-Module { $null } -ParameterFilter { $Name -eq 'Microsoft.WinGet.Client' } -ModuleName DotfilesHelpers
+
+            { Test-WingetUpdates -UseWingetModule $false -ErrorOnFailure } | Should -Throw '*Neither Microsoft.WinGet.Client module nor winget.exe*'
+        }
     }
 
     Context "Invoke-WingetUpgrade Function" {
@@ -284,7 +291,11 @@ Describe "Winget Soak" -Tag "Unit" {
             Mock Get-Module { [PSCustomObject]@{ Name = 'Microsoft.WinGet.Client' } } -ParameterFilter { $Name -eq 'Microsoft.WinGet.Client' } -ModuleName DotfilesHelpers
             Mock Import-Module { } -ModuleName DotfilesHelpers
             Mock Get-Date { $script:FixedNow } -ModuleName DotfilesHelpers
-            Mock Update-WinGetPackage { } -ModuleName DotfilesHelpers
+            Mock Update-WinGetPackage {
+                $result = [PSCustomObject]@{ Status = 'Ok'; InstallerErrorCode = 0 }
+                $result | Add-Member -MemberType ScriptMethod -Name Succeeded -Value { $true }
+                $result
+            } -ModuleName DotfilesHelpers
             $script:hostOutput = @()
             Mock Write-Host { $script:hostOutput += "$Object" } -ModuleName DotfilesHelpers
 
@@ -315,6 +326,49 @@ Describe "Winget Soak" -Tag "Unit" {
             }
             Should -Invoke Update-WinGetPackage -ModuleName DotfilesHelpers -Times 0 -ParameterFilter { $Id -eq 'Too.Fresh' }
             ($script:hostOutput -join "`n") | Should -Match 'Too\.Fresh\s+no update is 7\+ days old yet \(newest: 2\.1\.0\)'
+            ($script:hostOutput -join "`n") | Should -Match "Next: run 'czu' to update and apply your dotfiles"
+        }
+
+        It "suggests czu when no updates are available without invoking it" {
+            Mock Test-WingetUpdates { $false } -ModuleName DotfilesHelpers
+            Mock Update-Chezmoi { throw 'must not run' } -ModuleName DotfilesHelpers
+
+            Invoke-WingetUpgrade -CountdownSeconds 0
+
+            ($script:hostOutput -join "`n") | Should -Match "Next: run 'czu' to update and apply your dotfiles"
+            Should -Invoke Update-Chezmoi -Times 0 -ModuleName DotfilesHelpers
+        }
+
+        It "reports detection failures without suggesting czu" {
+            Mock Test-WingetUpdates { throw 'winget unavailable' } -ModuleName DotfilesHelpers
+
+            Invoke-WingetUpgrade -CountdownSeconds 0 -ErrorVariable errors -ErrorAction SilentlyContinue
+
+            ($errors -join "`n") | Should -Match 'Could not check for winget updates:.*winget unavailable'
+            ($script:hostOutput -join "`n") | Should -Not -Match 'No updates available'
+            ($script:hostOutput -join "`n") | Should -Not -Match "Next: run 'czu'"
+        }
+
+        It "does not suggest czu after a failed package upgrade" {
+            Mock Update-WinGetPackage { throw 'upgrade failed' } -ModuleName DotfilesHelpers
+
+            Invoke-WingetUpgrade -Force -CountdownSeconds 0 -WarningAction SilentlyContinue
+
+            ($script:hostOutput -join "`n") | Should -Not -Match "Next: run 'czu'"
+        }
+
+        It "counts a returned failed install result as a failure" {
+            Mock Update-WinGetPackage {
+                $result = [PSCustomObject]@{ Status = 'InstallError'; InstallerErrorCode = 123 }
+                $result | Add-Member -MemberType ScriptMethod -Name Succeeded -Value { $false }
+                $result
+            } -ModuleName DotfilesHelpers
+
+            Invoke-WingetUpgrade -Force -CountdownSeconds 0 -WarningVariable warnings -WarningAction SilentlyContinue
+
+            ($warnings -join "`n") | Should -Match 'InstallError.*123'
+            ($script:hostOutput -join "`n") | Should -Match 'Failed: 1'
+            ($script:hostOutput -join "`n") | Should -Not -Match "Next: run 'czu'"
         }
 
         It "honours -SoakDays" {
@@ -362,6 +416,7 @@ Describe "Winget Soak" -Tag "Unit" {
 
             Should -Invoke Update-WinGetPackage -ModuleName DotfilesHelpers -Times 0
             ($script:hostOutput -join "`n") | Should -Match 'Old\.Enough\s+1\.0\.0 -> 1\.1\.0'
+            ($script:hostOutput -join "`n") | Should -Not -Match "Next: run 'czu'"
         }
 
         It "does not fall back to an unsoaked winget.exe upgrade without the module" {
@@ -559,7 +614,11 @@ Describe "E2E: Winget Upgrade Workflow" -Tag "E2E" {
                 })
             } -ModuleName DotfilesHelpers
 
-            Mock Update-WinGetPackage { } -ModuleName DotfilesHelpers
+            Mock Update-WinGetPackage {
+                $result = [PSCustomObject]@{ Status = 'Ok'; InstallerErrorCode = 0 }
+                $result | Add-Member -MemberType ScriptMethod -Name Succeeded -Value { $true }
+                $result
+            } -ModuleName DotfilesHelpers
 
             # Capture output from inside the module
             $script:e2eOutput = @()

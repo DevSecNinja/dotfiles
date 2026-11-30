@@ -13,6 +13,9 @@ function Test-WingetUpdates {
     Use the Microsoft.WinGet.Client PowerShell module instead of winget.exe.
     Defaults to true for better performance and compatibility.
 
+    .PARAMETER ErrorOnFailure
+    Throw when no supported winget implementation is available.
+
     .EXAMPLE
     Test-WingetUpdates
     Returns $true if updates are available, $false otherwise.
@@ -23,7 +26,9 @@ function Test-WingetUpdates {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $false)]
-        [bool]$UseWingetModule = $true
+        [bool]$UseWingetModule = $true,
+
+        [switch]$ErrorOnFailure
     )
 
     # Check if Microsoft.WinGet.Client is available
@@ -56,6 +61,9 @@ function Test-WingetUpdates {
     # Fallback to winget.exe if module not available or failed
     if (-not $UseWingetModule -or -not $wingetModule) {
         if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+            if ($ErrorOnFailure) {
+                throw 'Neither Microsoft.WinGet.Client module nor winget.exe is available.'
+            }
             Write-Warning "Neither Microsoft.WinGet.Client module nor winget.exe is available."
             Write-Warning "Please install Microsoft.WinGet.Client: Install-Module -Name Microsoft.WinGet.Client"
             return $false
@@ -434,10 +442,19 @@ function Invoke-WingetUpgrade {
     # Detection phase (skip if Force is specified)
     if (-not $Force) {
         Write-Host "`nDetection Phase: Checking for updates..." -ForegroundColor Yellow
-        $hasUpdates = Test-WingetUpdates -UseWingetModule $UseWingetModule
+        try {
+            $hasUpdates = Test-WingetUpdates -UseWingetModule $UseWingetModule -ErrorOnFailure
+        }
+        catch {
+            Write-Error "Could not check for winget updates: $_" -ErrorAction Continue
+            return
+        }
 
         if (-not $hasUpdates) {
             Write-Host "`n[OK] No updates available. Skipping upgrade." -ForegroundColor Green
+            if (-not $isWhatIf) {
+                Write-Host "Next: run 'czu' to update and apply your dotfiles" -ForegroundColor Cyan
+            }
             return
         }
     }
@@ -460,6 +477,9 @@ function Invoke-WingetUpgrade {
 
             if ($packagesToUpdate.Count -eq 0) {
                 Write-Host "[OK] No packages to upgrade" -ForegroundColor Green
+                if (-not $isWhatIf) {
+                    Write-Host "Next: run 'czu' to update and apply your dotfiles" -ForegroundColor Cyan
+                }
                 return
             }
 
@@ -502,6 +522,9 @@ function Invoke-WingetUpgrade {
 
             if ($toUpgrade.Count -eq 0) {
                 Write-Host "`n[OK] Nothing to upgrade yet" -ForegroundColor Green
+                if (-not $isWhatIf) {
+                    Write-Host "Next: run 'czu' to update and apply your dotfiles" -ForegroundColor Cyan
+                }
                 return
             }
 
@@ -535,7 +558,13 @@ function Invoke-WingetUpgrade {
                 }
 
                 try {
-                    Update-WinGetPackage @updateParams | Out-Null
+                    $updateResult = Update-WinGetPackage @updateParams
+                    if ($null -eq $updateResult) {
+                        throw 'WinGet did not return an install result.'
+                    }
+                    if (-not $updateResult.Succeeded()) {
+                        throw "WinGet install status: $($updateResult.Status); installer error code: $($updateResult.InstallerErrorCode)"
+                    }
                     Write-Host " OK" -ForegroundColor Green
                     $successCount++
                 }
@@ -594,6 +623,10 @@ function Invoke-WingetUpgrade {
 
     Write-Host "`n================================" -ForegroundColor Cyan
     Write-Host "Winget upgrade process completed" -ForegroundColor Green
+    if (($UseWingetModule -and $wingetModule -and $failCount -eq 0) -or
+        ((-not $UseWingetModule -or -not $wingetModule) -and $LASTEXITCODE -eq 0)) {
+        Write-Host "Next: run 'czu' to update and apply your dotfiles" -ForegroundColor Cyan
+    }
 }
 
 # SIG # Begin signature block
