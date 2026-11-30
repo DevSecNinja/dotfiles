@@ -74,6 +74,13 @@ Describe "Winget Upgrade Functions" -Tag "Unit" {
 
             { Test-WingetUpdates -UseWingetModule $false -WarningAction SilentlyContinue } | Should -Not -Throw
         }
+
+        It "throws on missing winget when failure reporting is requested" {
+            Mock Get-Command { $null } -ParameterFilter { $Name -eq 'winget' } -ModuleName DotfilesHelpers
+            Mock Get-Module { $null } -ParameterFilter { $Name -eq 'Microsoft.WinGet.Client' } -ModuleName DotfilesHelpers
+
+            { Test-WingetUpdates -UseWingetModule $false -ErrorOnFailure } | Should -Throw '*Neither Microsoft.WinGet.Client module nor winget.exe*'
+        }
     }
 
     Context "Invoke-WingetUpgrade Function" {
@@ -330,6 +337,16 @@ Describe "Winget Soak" -Tag "Unit" {
 
             ($script:hostOutput -join "`n") | Should -Match "Next: run 'czu' to update and apply your dotfiles"
             Should -Invoke Update-Chezmoi -Times 0 -ModuleName DotfilesHelpers
+        }
+
+        It "reports detection failures without suggesting czu" {
+            Mock Test-WingetUpdates { throw 'winget unavailable' } -ModuleName DotfilesHelpers
+
+            Invoke-WingetUpgrade -CountdownSeconds 0 -ErrorVariable errors -ErrorAction SilentlyContinue
+
+            ($errors -join "`n") | Should -Match 'Could not check for winget updates:.*winget unavailable'
+            ($script:hostOutput -join "`n") | Should -Not -Match 'No updates available'
+            ($script:hostOutput -join "`n") | Should -Not -Match "Next: run 'czu'"
         }
 
         It "does not suggest czu after a failed package upgrade" {
