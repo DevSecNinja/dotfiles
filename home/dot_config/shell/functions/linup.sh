@@ -80,7 +80,7 @@ linup() {
         fi
         log_state "Updating ${manager} packages"
         if [[ "${manager}" == apt ]]; then
-            if ! "${privilege[@]}" apt-get update; then
+            if ! "${privilege[@]}" apt-get update --error-on=any; then
                 log_error "APT package list update failed"
                 failed=true
             elif ! "${privilege[@]}" apt-get upgrade -y; then

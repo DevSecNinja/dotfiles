@@ -35,6 +35,9 @@ EOF
     cat >"$MOCK_BIN/apt-get" <<'EOF'
 #!/bin/bash
 echo "apt-get $*" >>"$TRACE"
+if [[ "${PARTIAL_APT_FAILURE:-0}" == 1 && "$*" == 'update --error-on=any' ]]; then
+    exit 100
+fi
 [[ "$*" != "${FAIL_APT:-never}" ]]
 EOF
     chmod +x "$MOCK_BIN/"*
@@ -89,7 +92,7 @@ EOF
     czu() { echo called >>"$TRACE"; }
     run linup --yes
     [ "$status" -eq 0 ]
-    grep -Fx 'sudo apt-get update' "$TRACE"
+    grep -Fx 'sudo apt-get update --error-on=any' "$TRACE"
     grep -Fx 'sudo apt-get upgrade -y' "$TRACE"
     ! grep -q called "$TRACE"
     [[ "$output" == *"Next: run 'czu'"* ]]
@@ -122,12 +125,21 @@ PY
 }
 
 @test "linup: apt failure returns failure and does not upgrade" {
-    export FAIL_APT=update
+    export FAIL_APT='update --error-on=any'
     run linup --yes
     [ "$status" -ne 0 ]
     [[ "$output" == *"APT package list update failed"* ]]
     [[ "$output" != *"Next: run 'czu'"* ]]
     ! grep -q 'apt-get upgrade' "$TRACE"
+}
+
+@test "linup: partial APT index failures stop the upgrade" {
+    export PARTIAL_APT_FAILURE=1
+    run linup -y
+    [[ "$status" -ne 0 && "$output" == *"APT package list update failed"* &&
+        "$output" != *"Next: run 'czu'"* ]] &&
+        grep -Fxq 'sudo apt-get update --error-on=any' "$TRACE" &&
+        ! grep -q 'apt-get upgrade' "$TRACE"
 }
 
 @test "linup: apt upgrade failures are reported" {
