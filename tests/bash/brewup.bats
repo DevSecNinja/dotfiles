@@ -89,11 +89,10 @@ EOF
 	PATH="$TEST_DIR:$ORIGINAL_PATH"
 
 	run brewup --dry-run
-	[ "$status" -eq 0 ]
-	[[ "$output" =~ "DRY RUN MODE" ]]
-	[[ "$output" =~ "Would update package lists" ]]
-	[[ "$output" =~ "Would upgrade packages" ]]
-	[[ "$output" =~ "Would clean up" ]]
+	[[ "$status" -eq 0 && "$output" == *"DRY RUN MODE"* &&
+		"$output" == *"Would update package lists"* &&
+		"$output" == *"Would upgrade packages"* &&
+		"$output" == *"Would clean up"* ]]
 }
 
 @test "brewup: short dry-run option works" {
@@ -243,9 +242,9 @@ EOF
 	PATH="$TEST_DIR:$ORIGINAL_PATH"
 
 	run brewup
-	[ "$status" -eq 0 ]
-	[[ "$output" =~ "Some casks may have failed to upgrade" ]]
-	[[ "$output" =~ "Homebrew update complete" ]]
+	[ "$status" -eq 1 ]
+	[[ "$output" =~ "Some casks failed to upgrade" ]]
+	[[ "$output" =~ "Homebrew update completed with errors" ]]
 }
 
 @test "brewup: displays summary after successful update" {
@@ -264,8 +263,11 @@ case "\$1" in
 			echo "package1 1.0.0 < 1.1.0"
 		fi
 		;;
-	update|upgrade|cleanup)
+	upgrade)
 		touch "\$STATE_FILE"
+		exit 0
+		;;
+	update|cleanup)
 		exit 0
 		;;
 	--version)

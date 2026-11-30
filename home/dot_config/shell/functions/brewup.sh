@@ -8,6 +8,7 @@ brewup() {
     # Initialize variables
     local dry_run=false
     local assume_yes=false
+    local update_failed=false outdated normal_casks all_casks
 
     # Parse arguments
     while [[ $# -gt 0 ]]; do
@@ -44,20 +45,42 @@ brewup() {
         return 1
     fi
 
+    if [[ "${dry_run}" == "true" ]]; then
+        local HOMEBREW_NO_AUTO_UPDATE=1
+        export HOMEBREW_NO_AUTO_UPDATE
+    else
+        echo "📦 Updating Homebrew package lists..."
+        if ! brew update; then
+            echo "❌ Failed to update Homebrew"
+            return 1
+        fi
+    fi
+
     # Detect normally-outdated packages (formulae + casks Homebrew tracks).
-    outdated=$(brew outdated 2>/dev/null)
+    if ! outdated=$(brew outdated); then
+        echo "❌ Failed to check outdated Homebrew packages"
+        return 1
+    fi
 
     # Detect casks that have updates available but are excluded from the normal
     # upgrade because they declare `auto_updates true` (e.g. copilot-cli).
     # These are the casks listed by --greedy-auto-updates but not by a plain
     # `brew outdated --cask`. We surface them separately so the user can opt in.
     local greedy_casks
-    greedy_casks=$(comm -13 \
-        <(brew outdated --cask 2>/dev/null | sort -u) \
-        <(brew outdated --cask --greedy-auto-updates 2>/dev/null | sort -u))
+    if ! normal_casks=$(brew outdated --cask) || ! all_casks=$(brew outdated --cask --greedy-auto-updates); then
+        echo "❌ Failed to check outdated Homebrew casks"
+        return 1
+    fi
+    greedy_casks=$(comm -13 <(printf '%s\n' "${normal_casks}" | sort -u) \
+        <(printf '%s\n' "${all_casks}" | sort -u))
 
     if [ -z "${outdated}" ] && [ -z "${greedy_casks}" ]; then
-        echo "✅ All packages are up to date!"
+        if [[ "${dry_run}" == "true" ]]; then
+            echo "📦 Would update package lists with: brew update"
+            echo "✅ No outdated packages found in cached metadata"
+        else
+            echo "✅ All packages are up to date!"
+        fi
         return 0
     fi
 
@@ -68,9 +91,8 @@ brewup() {
 
     if [[ "${dry_run}" == "true" ]]; then
         echo "🔍 DRY RUN MODE - Showing what would be done:"
-        echo
+        echo "📦 Would update package lists with: brew update"
         if [ -n "${outdated}" ]; then
-            echo "📦 Would update package lists with: brew update"
             echo "⬆️  Would upgrade packages with: brew upgrade"
             echo "🖥️  Would upgrade casks with: brew upgrade --cask"
             echo "🧹 Would clean up with: brew cleanup"
@@ -95,13 +117,6 @@ brewup() {
     if [ -n "${outdated}" ]; then
         echo "🍺 Updating Homebrew..."
 
-        # Update Homebrew itself and the formulae
-        echo "📦 Updating package lists..."
-        if ! brew update; then
-            echo "❌ Failed to update Homebrew"
-            return 1
-        fi
-
         # Upgrade all installed packages
         echo "⬆️  Upgrading installed packages..."
         if ! brew upgrade; then
@@ -112,13 +127,15 @@ brewup() {
         # Upgrade casks (GUI applications)
         echo "🖥️  Upgrading casks..."
         if ! brew upgrade --cask; then
-            echo "⚠️  Some casks may have failed to upgrade (this is often normal)"
+            echo "❌ Some casks failed to upgrade"
+            update_failed=true
         fi
 
         # Clean up old versions and cache
         echo "🧹 Cleaning up old versions..."
         if ! brew cleanup; then
-            echo "⚠️  Cleanup encountered some issues (this is often normal)"
+            echo "❌ Homebrew cleanup failed"
+            update_failed=true
         fi
     fi
 
@@ -143,17 +160,21 @@ brewup() {
         if [[ "${proceed}" == "true" ]]; then
             echo "🖥️  Upgrading auto-updating casks..."
             if ! brew upgrade --cask --greedy-auto-updates; then
-                echo "⚠️  Some casks may have failed to upgrade (this is often normal)"
+                echo "❌ Some casks failed to upgrade"
+                update_failed=true
             fi
         fi
     fi
 
     # Show what's outdated (should be empty now)
-    outdated=$(brew outdated 2>/dev/null)
+    if ! outdated=$(brew outdated); then
+        echo "❌ Failed to check outdated Homebrew packages"
+        return 1
+    fi
     if [ -n "${outdated}" ]; then
         echo "⚠️  Still outdated:"
         echo "${outdated}"
-    else
+    elif [[ "${update_failed}" != "true" ]]; then
         echo "✅ All packages are up to date!"
     fi
 
@@ -164,6 +185,10 @@ brewup() {
     echo "Installed packages: $(brew list --formula | wc -l | tr -d ' ')"
     echo "Installed casks: $(brew list --cask | wc -l | tr -d ' ')"
 
+    if [[ "${update_failed}" == "true" ]]; then
+        echo "❌ Homebrew update completed with errors"
+        return 1
+    fi
     echo "🎉 Homebrew update complete!"
 }
 
