@@ -89,11 +89,10 @@ EOF
 	PATH="$TEST_DIR:$ORIGINAL_PATH"
 
 	run brewup --dry-run
-	[ "$status" -eq 0 ]
-	[[ "$output" =~ "DRY RUN MODE" ]]
-	[[ "$output" =~ "Would update package lists" ]]
-	[[ "$output" =~ "Would upgrade packages" ]]
-	[[ "$output" =~ "Would clean up" ]]
+	[[ "$status" -eq 0 && "$output" == *"DRY RUN MODE"* &&
+		"$output" == *"Would update package lists"* &&
+		"$output" == *"Would upgrade packages"* &&
+		"$output" == *"Would clean up"* ]]
 }
 
 @test "brewup: short dry-run option works" {

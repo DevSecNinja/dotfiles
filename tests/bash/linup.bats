@@ -167,6 +167,7 @@ PY
     make_brew
     run linup -n
     [ "$status" -eq 0 ]
+    [[ "$output" == *"Would update package lists with: brew update"* ]]
     ! grep -E '^brew (update|upgrade|cleanup)' "$TRACE"
     export FAIL_BREW='upgrade --cask'
     run linup -y

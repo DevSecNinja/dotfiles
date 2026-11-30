@@ -91,14 +91,13 @@ brewup() {
 
     if [[ "${dry_run}" == "true" ]]; then
         echo "🔍 DRY RUN MODE - Showing what would be done:"
-        echo
+        echo "📦 Would update package lists with: brew update"
         if [ -n "${outdated}" ]; then
             echo "⬆️  Would upgrade packages with: brew upgrade"
             echo "🖥️  Would upgrade casks with: brew upgrade --cask"
             echo "🧹 Would clean up with: brew cleanup"
         fi
         if [ -n "${greedy_casks}" ]; then
-            echo "📦 Would update package lists with: brew update"
             echo
             echo "⚠️ The following packages have updates but are excluded because"
             echo "    they have auto-updating capabilities:"
