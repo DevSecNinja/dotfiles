@@ -6,6 +6,7 @@
 # chezmoi:run-onchange-trigger: packages.yaml checksum
 # Packages configuration hash: {{ include ".chezmoidata/packages.yaml" | sha256sum }}
 # Uninstall helper hash: {{ include ".chezmoihelpers/package-uninstall.sh" | sha256sum }}
+# Package action validation hash: {{ include ".chezmoitemplates/validate-package-actions" | sha256sum }}
 # {{ $hasUninstall := false }}
 # {{ if eq .chezmoi.os "linux" }}
 # {{ range $manager := list "apt" "dnf" "brew" }}
@@ -29,34 +30,82 @@ LOG_TAG="install-packages"
 # shellcheck source=../../.chezmoihelpers/package-uninstall.sh
 . "{{ .chezmoi.sourceDir }}/.chezmoihelpers/package-uninstall.sh" || exit 1
 
-log_state "Installing development tools ({{ .installType }} mode)"
+if [ "${DOTFILES_OPTIONAL_ONLY:-0}" != 1 ]; then
+	log_state "Installing development tools ({{ .installType }} mode)"
+fi
 
 # Helper: install a Homebrew package without re-printing brew's noisy
 # "already installed and up-to-date" warnings. If the formula is already
 # present we skip silently with a STEP log; otherwise we run `brew install`
 # and only surface its output on failure (via log_data).
 brew_install_quiet() {
+	local -a formula_args=()
 	pkg="$1"
-	if brew list --versions "$pkg" >/dev/null 2>&1; then
+	# {{ if eq .chezmoi.os "darwin" }}
+	formula_args=(--formula)
+	# {{ end }}
+	if brew list "${formula_args[@]}" --versions "$pkg" >/dev/null 2>&1; then
 		log_step "$pkg already installed"
 		return 0
 	fi
 	log_step "Installing $pkg"
-	if output=$(brew install "$pkg" 2>&1); then
+	if output=$(brew install "${formula_args[@]}" "$pkg" 2>&1); then
 		log_result "Installed $pkg"
 	else
 		log_warn "Failed to install $pkg"
 		printf '%s\n' "$output" | log_data WARN "brew output"
+		return 1
 	fi
+}
+
+brew_cask_satisfied() {
+	local requested="$1" inventory metadata conflicts installed conflict
+	if ! inventory=$(brew list --cask --full-name -1); then
+		log_error "Could not list installed Homebrew casks"
+		return 2
+	fi
+	while IFS= read -r installed; do
+		installed="${installed#homebrew/cask/}"
+		if [ "$installed" = "$requested" ]; then
+			return 0
+		fi
+	done <<<"$inventory"
+	if ! command -v jq >/dev/null 2>&1; then
+		log_error "jq is required to check cask conflicts for $requested"
+		return 2
+	fi
+	if ! metadata=$(brew info --json=v2 --cask "$requested"); then
+		log_error "Could not inspect cask conflicts for $requested"
+		return 2
+	fi
+	if ! conflicts=$(printf '%s\n' "$metadata" | jq -r 'if (.casks | type) != "array" or .casks[0].token == null then error("missing cask") else (.casks[0].conflicts_with.cask // []) | if type == "array" then .[] else error("invalid conflicts") end end'); then
+		log_error "Invalid cask metadata for $requested"
+		return 2
+	fi
+	while IFS= read -r conflict; do
+		[ -n "$conflict" ] || continue
+		while IFS= read -r installed; do
+			installed="${installed#homebrew/cask/}"
+			if [ "$installed" = "$conflict" ]; then
+				log_step "$requested satisfied by installed cask $installed"
+				return 0
+			fi
+		done <<<"$inventory"
+	done <<<"$conflicts"
+	return 1
 }
 
 # Helper: install a Homebrew cask (GUI application) quietly, mirroring
 # brew_install_quiet but for casks. Already-installed casks are skipped.
 brew_install_cask_quiet() {
 	pkg="$1"
-	if brew list --cask --versions "$pkg" >/dev/null 2>&1; then
+	brew_cask_satisfied "$pkg"
+	cask_status=$?
+	if [ "$cask_status" -eq 0 ]; then
 		log_step "$pkg (cask) already installed"
 		return 0
+	elif [ "$cask_status" -ne 1 ]; then
+		return 1
 	fi
 	log_step "Installing $pkg (cask)"
 	if output=$(brew install --cask "$pkg" 2>&1); then
@@ -64,6 +113,7 @@ brew_install_cask_quiet() {
 	else
 		log_warn "Failed to install $pkg (cask)"
 		printf '%s\n' "$output" | log_data WARN "brew output"
+		return 1
 	fi
 }
 
@@ -87,8 +137,111 @@ mas_install_quiet() {
 	else
 		log_warn "Failed to install $app_name ($app_id)"
 		printf '%s\n' "$output" | log_data WARN "mas output"
+		return 1
 	fi
 }
+
+# {{ if eq .chezmoi.os "darwin" }}
+optional_package() {
+	local manager="$1" id="$2" name="$3" inventory status key state_dir marker answer
+	case "$manager" in
+	formula)
+		if ! inventory=$(brew list --formula --full-name -1); then
+			log_error "Could not list Homebrew formulas for optional packages"
+			return 1
+		fi
+		if printf '%s\n' "$inventory" | sed 's#^homebrew/core/##' | grep -Fx -- "$id" >/dev/null; then
+			return 0
+		fi
+		;;
+	cask)
+		brew_cask_satisfied "$id"
+		status=$?
+		[ "$status" -ne 0 ] || return 0
+		[ "$status" -eq 1 ] || return 1
+		;;
+	mas)
+		if ! command -v mas >/dev/null 2>&1 || ! inventory=$(mas list); then
+			log_warn "Could not list App Store apps; skipping optional $name"
+			return 1
+		fi
+		if printf '%s\n' "$inventory" | awk '{print $1}' | grep -Fx -- "$id" >/dev/null; then
+			return 0
+		fi
+		;;
+	esac
+	state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/optional-packages"
+	key=$(printf '%s' "$manager:$id" | shasum -a 256) || return 1
+	marker="$state_dir/${key%% *}"
+	if [ -f "$marker" ] && [ "${DOTFILES_OPTIONAL_RECONSIDER:-0}" != 1 ]; then
+		return 0
+	fi
+	if [ ! -t 0 ]; then
+		log_hint "Optional $name skipped; run dotfiles-optional-packages to review optional packages"
+		return 0
+	fi
+	printf 'Install optional %s? [y/N] ' "$name" >&2
+	if ! IFS= read -r answer; then
+		log_warn "Could not read optional package choice for $name"
+		return 1
+	fi
+	case "$answer" in
+	y | Y | yes | YES)
+		if [ -f "$marker" ] && ! rm -- "$marker"; then
+			log_error "Could not clear the saved choice for $name"
+			return 1
+		fi
+		case "$manager" in
+		formula) brew_install_quiet "$id" ;;
+		cask) brew_install_cask_quiet "$id" ;;
+		mas) mas_install_quiet "$id" "$name" ;;
+		esac
+		;;
+	"" | n | N | no | NO)
+		if ! mkdir -p "$state_dir" || ! printf '%s\n' "$manager:$id" >"$marker"; then
+			log_error "Could not save the choice for $name"
+			return 1
+		fi
+		log_step "Declined optional $name"
+		;;
+	*)
+		log_warn "Unrecognized choice for $name; no choice was saved"
+		return 1
+		;;
+	esac
+}
+
+offer_optional_packages() {
+	local failed=0
+	# {{ range .packages.darwin.brew.formulas.optional.light }}
+	optional_package formula {{ . | quote }} {{ . | quote }} || failed=1
+	# {{ end }}
+	# {{ range .packages.darwin.brew.cask.optional.light }}
+	optional_package cask {{ . | quote }} {{ . | quote }} || failed=1
+	# {{ end }}
+	# {{ $optionalApps := index .packages.darwin.brew "app-store" }}
+	# {{ range $optionalApps.optional.light }}
+	optional_package mas {{ .id | quote }} {{ .name | quote }} || failed=1
+	# {{ end }}
+	# {{ if eq .installType "full" }}
+	# {{ range .packages.darwin.brew.formulas.optional.full }}
+	optional_package formula {{ . | quote }} {{ . | quote }} || failed=1
+	# {{ end }}
+	# {{ range .packages.darwin.brew.cask.optional.full }}
+	optional_package cask {{ . | quote }} {{ . | quote }} || failed=1
+	# {{ end }}
+	# {{ range $optionalApps.optional.full }}
+	optional_package mas {{ .id | quote }} {{ .name | quote }} || failed=1
+	# {{ end }}
+	# {{ end }}
+	return "$failed"
+}
+
+if [ "${DOTFILES_OPTIONAL_ONLY:-0}" = 1 ]; then
+	offer_optional_packages
+	exit $?
+fi
+# {{ end }}
 
 # Check if running with sudo privileges
 if [ "$EUID" -eq 0 ]; then
@@ -325,6 +478,9 @@ mas_install_quiet {{ .id | quote }} {{ .name | quote }}
 # {{ end }}
 # {{ end }}
 # {{ end }}
+# {{ end }}
+# {{ if eq .chezmoi.os "darwin" }}
+offer_optional_packages || log_warn "Some optional packages could not be processed"
 # {{ end }}
 
 log_result "Development tools installation complete ({{ .installType }} mode)"

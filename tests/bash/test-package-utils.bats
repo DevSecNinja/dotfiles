@@ -45,3 +45,21 @@ setup() {
 	run bash -c "source \"$PACKAGE_UTILS\" && package_required_for_install_type mise full wsl \"$PACKAGES_FILE\""
 	[ "$status" -eq 0 ]
 }
+
+@test "package-utils: optional packages are not required for an install mode" {
+	cat >"$BATS_TEST_TMPDIR/packages.yaml" <<'YAML'
+packages:
+  darwin:
+    brew:
+      formulas:
+        optional:
+          full:
+            - optional-tool
+        full:
+          - required-tool
+YAML
+	run bash -c 'source "$1"; package_required_for_install_type optional-tool full darwin "$2"' _ "$PACKAGE_UTILS" "$BATS_TEST_TMPDIR/packages.yaml"
+	[ "$status" -eq 1 ]
+	run bash -c 'source "$1"; package_required_for_install_type required-tool full darwin "$2"' _ "$PACKAGE_UTILS" "$BATS_TEST_TMPDIR/packages.yaml"
+	[ "$status" -eq 0 ]
+}

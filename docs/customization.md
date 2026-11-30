@@ -37,6 +37,18 @@ To change modes:
 chezmoi init --data=false
 ```
 
+### Optional macOS packages
+
+The macOS package lists in `home/.chezmoidata/packages.yaml` support optional
+Homebrew formulas, casks, and App Store apps. Xcode is optional in full mode.
+The installer offers missing optional packages on an interactive terminal and
+skips them in non-interactive runs. Explicit declines are remembered on that
+Mac under `${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/optional-packages`.
+
+To reconsider declined packages or review packages skipped in a non-interactive
+run, use `~/.local/bin/dotfiles-optional-packages`. This only offers optional
+packages and does not rerun other installs or removals.
+
 ## Common Commands
 
 ```bash

@@ -159,6 +159,19 @@ packages_for_install_type() {
 				next
 			}
 
+			if (in_optional && line_indent <= optional_indent && line !~ "^[[:space:]]*$") {
+				in_optional = 0
+			}
+			if (in_optional) {
+				next
+			}
+			if (line ~ "^[[:space:]]+optional:[[:space:]]*$") {
+				in_optional = 1
+				in_mode = 0
+				optional_indent = line_indent
+				next
+			}
+
 			if (line ~ "^[[:space:]]+(light|full):[[:space:]]*$") {
 				mode = line
 				sub(/^[[:space:]]+/, "", mode)

@@ -1,0 +1,19 @@
+#!/bin/bash
+
+# shellcheck source=home/dot_config/shell/functions/log.sh
+. "${HOME}/.config/shell/functions/log.sh" || exit 1
+LOG_TAG="optional-packages"
+
+if ! command -v chezmoi >/dev/null 2>&1; then
+    log_error "chezmoi is required to review optional packages"
+    exit 1
+fi
+if ! source_dir=$(chezmoi source-path); then
+    log_error "Could not locate the Chezmoi source directory"
+    exit 1
+fi
+if ! script=$(chezmoi execute-template --file "${source_dir}/.chezmoiscripts/linux/run_onchange_10-install-packages.sh.tmpl"); then
+    log_error "Could not render optional packages"
+    exit 1
+fi
+DOTFILES_OPTIONAL_ONLY=1 DOTFILES_OPTIONAL_RECONSIDER=1 bash -c "${script}"

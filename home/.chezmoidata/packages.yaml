@@ -65,6 +65,9 @@ packages:
       # Homebrew formulas (CLI tools)
       formulas:
         uninstall: []
+        optional:
+          light: []
+          full: []
         light:
           - fastfetch
           - fish
@@ -74,7 +77,6 @@ packages:
           - wget
         full:
           - azure-cli
-          - copilot-cli # GitHub Copilot CLI
           - go-task
           - mas # Mac App Store CLI (required for brew.app-store installs)
           - microsoft/apm/apm
@@ -86,12 +88,17 @@ packages:
           - openssh # macOS bundled OpenSSH lacks FIDO2 / SecurityKeyProvider
       # Homebrew casks (GUI applications)
       cask:
-        uninstall: []
+        uninstall:
+          - vmware-fusion
+        optional:
+          light: []
+          full: []
         light: []
         full:
           - 1password
           - 1password-cli
           - chatgpt
+          - copilot-cli # GitHub Copilot CLI
           - iterm2
           - microsoft-edge
           - rekordbox
@@ -99,12 +106,16 @@ packages:
           - spotify
           - visual-studio-code
           - vlc
-          - vmware-fusion
       # Mac App Store apps (installed via `mas`, which is provided by the
       # `mas` formula listed under brew.formulas.full).
       app-store:
         # Use the same {name, id} entries as the installation lists.
         uninstall: []
+        optional:
+          light: []
+          full:
+            - name: "Xcode"
+              id: 497799835
         light: []
         full:
           - name: "1Password for Safari"
@@ -115,16 +126,12 @@ packages:
             id: 302584613
           - name: "Mela"
             id: 1568924476
-          - name: "Microsoft 365"
-            id: 1450038993
           - name: "Notability"
             id: 360593530
           - name: "Windows"
             id: 1295203466
           - name: "WireGuard"
             id: 1451685025
-          - name: "Xcode"
-            id: 497799835
 
   # Windows packages
   windows:
