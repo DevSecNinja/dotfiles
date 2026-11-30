@@ -180,6 +180,55 @@ PY
     ! grep -q '^brew install' "$CALLS"
 }
 
+@test "official cask selectors match only the same installed cask" {
+    for installed in copilot-cli homebrew/cask/copilot-cli; do
+        printf '%s\n' "$installed" >"$INVENTORY"
+        for requested in copilot-cli homebrew/cask/copilot-cli; do
+            : >"$CALLS"
+            run bash -c 'unset DOTFILES_OPTIONAL_ONLY; source "$1"; brew_install_cask_quiet "$2"' _ "$TEST_ROOT/helpers.sh" "$requested"
+            [ "$status" -eq 0 ]
+            [[ "$output" == *"already installed"* ]]
+            ! grep -Eq '^brew (info|install)' "$CALLS"
+        done
+    done
+    printf 'vendor/tap/copilot-cli\n' >"$INVENTORY"
+    run bash -c 'unset DOTFILES_OPTIONAL_ONLY; source "$1"; brew_cask_satisfied "$2"' _ "$TEST_ROOT/helpers.sh" homebrew/cask/copilot-cli
+    [ "$status" -eq 1 ]
+    run bash -c 'unset DOTFILES_OPTIONAL_ONLY; source "$1"; brew_cask_satisfied "$2"' _ "$TEST_ROOT/helpers.sh" vendor/tap/copilot-cli
+    [ "$status" -eq 0 ]
+    run bash -c 'unset DOTFILES_OPTIONAL_ONLY; source "$1"; brew_cask_satisfied "$2"' _ "$TEST_ROOT/helpers.sh" vendor/other/copilot-cli
+    [ "$status" -eq 1 ]
+}
+
+@test "official cask prefixes in conflict metadata match installed variants" {
+    printf '1password-cli@beta\n' >"$INVENTORY"
+    export METADATA='{"casks":[{"token":"1password-cli","conflicts_with":{"cask":["homebrew/cask/1password-cli@beta"]}}]}'
+    run bash -c 'unset DOTFILES_OPTIONAL_ONLY; source "$1"; brew_cask_satisfied "$2"' _ "$TEST_ROOT/helpers.sh" homebrew/cask/1password-cli
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"satisfied by installed cask"* ]]
+}
+
+@test "official optional formula selectors match only the same installed formula" {
+    for installed in wget homebrew/core/wget; do
+        printf '%s\n' "$installed" >"$INVENTORY"
+        for requested in wget homebrew/core/wget; do
+            run bash -c 'unset DOTFILES_OPTIONAL_ONLY; source "$1"; optional_package formula "$2" "$2"' _ "$TEST_ROOT/helpers.sh" "$requested"
+            [ "$status" -eq 0 ]
+            [[ "$output" != *"Optional "* ]]
+        done
+    done
+    printf 'vendor/tap/wget\n' >"$INVENTORY"
+    run bash -c 'unset DOTFILES_OPTIONAL_ONLY; source "$1"; optional_package formula "$2" "$2"' _ "$TEST_ROOT/helpers.sh" homebrew/core/wget
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Optional homebrew/core/wget skipped"* ]]
+    run bash -c 'unset DOTFILES_OPTIONAL_ONLY; source "$1"; optional_package formula "$2" "$2"' _ "$TEST_ROOT/helpers.sh" vendor/tap/wget
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"Optional "* ]]
+    run bash -c 'unset DOTFILES_OPTIONAL_ONLY; source "$1"; optional_package formula "$2" "$2"' _ "$TEST_ROOT/helpers.sh" vendor/other/wget
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Optional vendor/other/wget skipped"* ]]
+}
+
 @test "rendered manifest installs Copilot as a cask and removes VMware Fusion" {
     grep -Fx 'brew_install_cask_quiet "copilot-cli"' "$TEST_ROOT/rendered.sh"
     ! grep -Fx 'brew_install_quiet "copilot-cli"' "$TEST_ROOT/rendered.sh"

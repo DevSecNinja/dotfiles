@@ -59,14 +59,15 @@ brew_install_quiet() {
 }
 
 brew_cask_satisfied() {
-	local requested="$1" inventory metadata conflicts installed conflict
+	local requested="$1" match_requested inventory metadata conflicts installed conflict
+	match_requested="${requested#homebrew/cask/}"
 	if ! inventory=$(brew list --cask --full-name -1); then
 		log_error "Could not list installed Homebrew casks"
 		return 2
 	fi
 	while IFS= read -r installed; do
 		installed="${installed#homebrew/cask/}"
-		if [ "$installed" = "$requested" ]; then
+		if [ "$installed" = "$match_requested" ]; then
 			return 0
 		fi
 	done <<<"$inventory"
@@ -84,6 +85,7 @@ brew_cask_satisfied() {
 	fi
 	while IFS= read -r conflict; do
 		[ -n "$conflict" ] || continue
+		conflict="${conflict#homebrew/cask/}"
 		while IFS= read -r installed; do
 			installed="${installed#homebrew/cask/}"
 			if [ "$installed" = "$conflict" ]; then
@@ -150,7 +152,7 @@ optional_package() {
 			log_error "Could not list Homebrew formulas for optional packages"
 			return 1
 		fi
-		if printf '%s\n' "$inventory" | sed 's#^homebrew/core/##' | grep -Fx -- "$id" >/dev/null; then
+		if printf '%s\n' "$inventory" | sed 's#^homebrew/core/##' | grep -Fx -- "${id#homebrew/core/}" >/dev/null; then
 			return 0
 		fi
 		;;
