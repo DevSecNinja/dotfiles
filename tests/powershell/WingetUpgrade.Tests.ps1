@@ -284,7 +284,11 @@ Describe "Winget Soak" -Tag "Unit" {
             Mock Get-Module { [PSCustomObject]@{ Name = 'Microsoft.WinGet.Client' } } -ParameterFilter { $Name -eq 'Microsoft.WinGet.Client' } -ModuleName DotfilesHelpers
             Mock Import-Module { } -ModuleName DotfilesHelpers
             Mock Get-Date { $script:FixedNow } -ModuleName DotfilesHelpers
-            Mock Update-WinGetPackage { } -ModuleName DotfilesHelpers
+            Mock Update-WinGetPackage {
+                $result = [PSCustomObject]@{ Status = 'Ok'; InstallerErrorCode = 0 }
+                $result | Add-Member -MemberType ScriptMethod -Name Succeeded -Value { $true }
+                $result
+            } -ModuleName DotfilesHelpers
             $script:hostOutput = @()
             Mock Write-Host { $script:hostOutput += "$Object" } -ModuleName DotfilesHelpers
 
@@ -333,6 +337,20 @@ Describe "Winget Soak" -Tag "Unit" {
 
             Invoke-WingetUpgrade -Force -CountdownSeconds 0 -WarningAction SilentlyContinue
 
+            ($script:hostOutput -join "`n") | Should -Not -Match "Next: run 'czu'"
+        }
+
+        It "counts a returned failed install result as a failure" {
+            Mock Update-WinGetPackage {
+                $result = [PSCustomObject]@{ Status = 'InstallError'; InstallerErrorCode = 123 }
+                $result | Add-Member -MemberType ScriptMethod -Name Succeeded -Value { $false }
+                $result
+            } -ModuleName DotfilesHelpers
+
+            Invoke-WingetUpgrade -Force -CountdownSeconds 0 -WarningVariable warnings -WarningAction SilentlyContinue
+
+            ($warnings -join "`n") | Should -Match 'InstallError.*123'
+            ($script:hostOutput -join "`n") | Should -Match 'Failed: 1'
             ($script:hostOutput -join "`n") | Should -Not -Match "Next: run 'czu'"
         }
 
@@ -579,7 +597,11 @@ Describe "E2E: Winget Upgrade Workflow" -Tag "E2E" {
                 })
             } -ModuleName DotfilesHelpers
 
-            Mock Update-WinGetPackage { } -ModuleName DotfilesHelpers
+            Mock Update-WinGetPackage {
+                $result = [PSCustomObject]@{ Status = 'Ok'; InstallerErrorCode = 0 }
+                $result | Add-Member -MemberType ScriptMethod -Name Succeeded -Value { $true }
+                $result
+            } -ModuleName DotfilesHelpers
 
             # Capture output from inside the module
             $script:e2eOutput = @()

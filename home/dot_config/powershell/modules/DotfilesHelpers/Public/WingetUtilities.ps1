@@ -544,7 +544,13 @@ function Invoke-WingetUpgrade {
                 }
 
                 try {
-                    Update-WinGetPackage @updateParams | Out-Null
+                    $updateResult = Update-WinGetPackage @updateParams
+                    if ($null -eq $updateResult) {
+                        throw 'WinGet did not return an install result.'
+                    }
+                    if (-not $updateResult.Succeeded()) {
+                        throw "WinGet install status: $($updateResult.Status); installer error code: $($updateResult.InstallerErrorCode)"
+                    }
                     Write-Host " OK" -ForegroundColor Green
                     $successCount++
                 }
