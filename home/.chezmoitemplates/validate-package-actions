@@ -24,6 +24,22 @@
     {{- $installed = append $installed ($name | toString | lower | trimPrefix $homebrewPrefix) -}}
   {{- end -}}
 {{- end -}}
+{{- range list "light" "full" -}}
+  {{- range (get (get $packages "optional" | default dict) . | default list) -}}
+    {{- $name := . -}}
+    {{- if eq $manager "app-store" -}}
+      {{- if not (kindIs "map" .) -}}{{- fail "app-store: optional entries must have name and id fields" -}}{{- end -}}
+      {{- if not .name -}}{{- fail "app-store: optional entries must have a name" -}}{{- end -}}
+      {{- $name = .id -}}
+    {{- else if not (kindIs "string" .) -}}
+      {{- fail (printf "%s: optional entries must be package names" $manager) -}}
+    {{- end -}}
+    {{- if not (regexMatch (get $patterns $manager) ($name | toString)) -}}
+      {{- fail (printf "%s: invalid optional entry %v" $manager $name) -}}
+    {{- end -}}
+    {{- $installed = append $installed ($name | toString | lower | trimPrefix $homebrewPrefix) -}}
+  {{- end -}}
+{{- end -}}
 {{- range (get $packages "uninstall" | default list) -}}
   {{- $name := . -}}
   {{- if eq $manager "app-store" -}}
