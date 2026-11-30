@@ -86,6 +86,25 @@ macup() {
         return 1
     fi
 
+    _macup_finish() {
+        echo "🎉 macup complete!"
+        if [[ "${dry_run}" != "true" ]]; then
+            if ! command -v log_hint >/dev/null 2>&1; then
+                local log_file
+                log_file="$(dirname "${BASH_SOURCE[0]}")/log.sh"
+                if [ -f "${log_file}" ]; then
+                    # shellcheck source=/dev/null
+                    . "${log_file}"
+                fi
+            fi
+            if command -v log_hint >/dev/null 2>&1; then
+                log_hint "Next: run 'czu' to update and apply your dotfiles"
+            else
+                printf "%s\n" "Next: run 'czu' to update and apply your dotfiles"
+            fi
+        fi
+    }
+
     # Prompt for the sudo password at most once per run. sudo caches the
     # credentials, so any later `sudo ...` call within the cache window won't
     # prompt again. If an earlier step (e.g. brewup upgrading a cask like Edge)
@@ -168,7 +187,7 @@ macup() {
     if [ -z "${available}" ]; then
         echo "✅ No Apple software updates available!"
         echo
-        echo "🎉 macup complete!"
+        _macup_finish
         return 0
     fi
 
@@ -213,7 +232,7 @@ macup() {
     if [[ "${proceed}" != "true" ]]; then
         echo "⏭️  Skipped Apple software updates."
         echo
-        echo "🎉 macup complete!"
+        _macup_finish
         return 0
     fi
 
@@ -233,7 +252,7 @@ macup() {
 
     echo "✅ Apple software updates complete!"
     echo
-    echo "🎉 macup complete!"
+    _macup_finish
 }
 
 # If script is executed directly (not sourced), run the function

@@ -19,7 +19,7 @@ function chezmoi_up --description 'Pull, re-init when the config template change
     #      versus the template now on disk. Skipping is logged.
     #   3. `chezmoi apply` — apply with the freshly generated config.
     #
-    # Usage: chezmoi_up [-f|--force-init] [-h|--help]   (alias: czu)
+    # Usage: chezmoi_up [-f|--force-init] [-h|--help]   (aliases: czu, czup)
     #
     # Environment:
     #   CHEZMOI_UP_BRANCH             Expected branch (default: the source

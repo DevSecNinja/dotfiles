@@ -53,6 +53,7 @@ Set-Alias -Name copilot_ssh -Value Connect-CopilotSsh
 Set-Alias -Name chezmoi-up -Value Update-Chezmoi
 Set-Alias -Name chezmoi_up -Value Update-Chezmoi
 Set-Alias -Name czu -Value Update-Chezmoi
+Set-Alias -Name czup -Value Update-Chezmoi
 
 # Winget shortcuts
 Set-Alias -Name wup -Value Invoke-WingetUpgrade

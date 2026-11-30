@@ -30,7 +30,7 @@
 #   CHEZMOI_UP_ASSUME_YES=1       Switch branch without asking
 #   CHEZMOI_UP_ASSUME_NO=1        Never switch, even on a TTY
 #
-# Alias: czu
+# Aliases: czu, czup
 
 # _chezmoi_up_config_template -> print the path of the chezmoi config template
 # (usually <source>/.chezmoi.yaml.tmpl), or nothing when there is none.
@@ -300,6 +300,7 @@ chezmoi-up() {
 # Defined here rather than in aliases.sh so the function and its shorthand stay
 # together; every file in this directory is sourced at shell startup.
 alias czu='chezmoi-up'
+alias czup='chezmoi-up'
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
     chezmoi-up "$@"

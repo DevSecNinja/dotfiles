@@ -315,6 +315,25 @@ Describe "Winget Soak" -Tag "Unit" {
             }
             Should -Invoke Update-WinGetPackage -ModuleName DotfilesHelpers -Times 0 -ParameterFilter { $Id -eq 'Too.Fresh' }
             ($script:hostOutput -join "`n") | Should -Match 'Too\.Fresh\s+no update is 7\+ days old yet \(newest: 2\.1\.0\)'
+            ($script:hostOutput -join "`n") | Should -Match "Next: run 'czu' to update and apply your dotfiles"
+        }
+
+        It "suggests czu when no updates are available without invoking it" {
+            Mock Test-WingetUpdates { $false } -ModuleName DotfilesHelpers
+            Mock Update-Chezmoi { throw 'must not run' } -ModuleName DotfilesHelpers
+
+            Invoke-WingetUpgrade -CountdownSeconds 0
+
+            ($script:hostOutput -join "`n") | Should -Match "Next: run 'czu' to update and apply your dotfiles"
+            Should -Invoke Update-Chezmoi -Times 0 -ModuleName DotfilesHelpers
+        }
+
+        It "does not suggest czu after a failed package upgrade" {
+            Mock Update-WinGetPackage { throw 'upgrade failed' } -ModuleName DotfilesHelpers
+
+            Invoke-WingetUpgrade -Force -CountdownSeconds 0 -WarningAction SilentlyContinue
+
+            ($script:hostOutput -join "`n") | Should -Not -Match "Next: run 'czu'"
         }
 
         It "honours -SoakDays" {
@@ -362,6 +381,7 @@ Describe "Winget Soak" -Tag "Unit" {
 
             Should -Invoke Update-WinGetPackage -ModuleName DotfilesHelpers -Times 0
             ($script:hostOutput -join "`n") | Should -Match 'Old\.Enough\s+1\.0\.0 -> 1\.1\.0'
+            ($script:hostOutput -join "`n") | Should -Not -Match "Next: run 'czu'"
         }
 
         It "does not fall back to an unsoaked winget.exe upgrade without the module" {

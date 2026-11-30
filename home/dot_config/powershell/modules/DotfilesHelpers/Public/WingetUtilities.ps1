@@ -438,6 +438,9 @@ function Invoke-WingetUpgrade {
 
         if (-not $hasUpdates) {
             Write-Host "`n[OK] No updates available. Skipping upgrade." -ForegroundColor Green
+            if (-not $isWhatIf) {
+                Write-Host "Next: run 'czu' to update and apply your dotfiles" -ForegroundColor Cyan
+            }
             return
         }
     }
@@ -460,6 +463,9 @@ function Invoke-WingetUpgrade {
 
             if ($packagesToUpdate.Count -eq 0) {
                 Write-Host "[OK] No packages to upgrade" -ForegroundColor Green
+                if (-not $isWhatIf) {
+                    Write-Host "Next: run 'czu' to update and apply your dotfiles" -ForegroundColor Cyan
+                }
                 return
             }
 
@@ -502,6 +508,9 @@ function Invoke-WingetUpgrade {
 
             if ($toUpgrade.Count -eq 0) {
                 Write-Host "`n[OK] Nothing to upgrade yet" -ForegroundColor Green
+                if (-not $isWhatIf) {
+                    Write-Host "Next: run 'czu' to update and apply your dotfiles" -ForegroundColor Cyan
+                }
                 return
             }
 
@@ -594,6 +603,10 @@ function Invoke-WingetUpgrade {
 
     Write-Host "`n================================" -ForegroundColor Cyan
     Write-Host "Winget upgrade process completed" -ForegroundColor Green
+    if (($UseWingetModule -and $wingetModule -and $failCount -eq 0) -or
+        ((-not $UseWingetModule -or -not $wingetModule) -and $LASTEXITCODE -eq 0)) {
+        Write-Host "Next: run 'czu' to update and apply your dotfiles" -ForegroundColor Cyan
+    }
 }
 
 # SIG # Begin signature block

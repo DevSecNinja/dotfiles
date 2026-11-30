@@ -137,6 +137,46 @@ EOF
 	[[ "$output" =~ "No Apple software updates available" ]]
 }
 
+@test "macup: suggests czu after each successful outcome without running chezmoi" {
+	make_brew_uptodate
+	make_sudo_passthrough
+	PATH="$TEST_DIR:$ORIGINAL_PATH"
+	chezmoi() { echo "CHEZMOI_CALLED"; }
+	czu() { echo "CZU_CALLED"; }
+
+	make_softwareupdate "No new software available."
+	run macup
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"Next: run 'czu' to update and apply your dotfiles"* ]]
+	[[ "$output" != *"CHEZMOI_CALLED"* && "$output" != *"CZU_CALLED"* ]]
+
+	make_softwareupdate "* Label: Some Update-1.0"
+	run macup
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"Next: run 'czu' to update and apply your dotfiles"* ]]
+	[[ "$output" != *"CHEZMOI_CALLED"* && "$output" != *"CZU_CALLED"* ]]
+
+	run macup --yes
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"Next: run 'czu' to update and apply your dotfiles"* ]]
+	[[ "$output" != *"CHEZMOI_CALLED"* && "$output" != *"CZU_CALLED"* ]]
+}
+
+@test "macup: does not suggest czu during a dry run" {
+	make_brew_uptodate
+	make_softwareupdate "No new software available."
+	PATH="$TEST_DIR:$ORIGINAL_PATH"
+
+	run macup --dry-run
+	[ "$status" -eq 0 ]
+	[[ "$output" != *"Next: run 'czu'"* ]]
+
+	make_softwareupdate "* Label: Some Update-1.0"
+	run macup --dry-run
+	[ "$status" -eq 0 ]
+	[[ "$output" != *"Next: run 'czu'"* ]]
+}
+
 @test "macup: dry-run lists updates and planned action" {
 	make_brew_uptodate
 	make_softwareupdate "* Label: macOS Tahoe 26.5.1-25F80

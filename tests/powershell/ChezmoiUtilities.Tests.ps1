@@ -89,11 +89,12 @@ Describe "Update-Chezmoi" -Tag "Unit" {
         (Import-PowerShellDataFile -Path $manifestPath).FunctionsToExport | Should -Contain 'Update-Chezmoi'
     }
 
-    It "Should be aliased as chezmoi-up, chezmoi_up and czu in aliases.ps1" {
+    It "Should be aliased as chezmoi-up, chezmoi_up, czu and czup in aliases.ps1" {
         $aliases = Get-Content (Join-Path $script:RepoRoot "home/dot_config/powershell/aliases.ps1") -Raw
         $aliases | Should -Match 'Set-Alias\s+-Name\s+chezmoi-up\s+-Value\s+Update-Chezmoi'
         $aliases | Should -Match 'Set-Alias\s+-Name\s+chezmoi_up\s+-Value\s+Update-Chezmoi'
         $aliases | Should -Match 'Set-Alias\s+-Name\s+czu\s+-Value\s+Update-Chezmoi'
+        $aliases | Should -Match 'Set-Alias\s+-Name\s+czup\s+-Value\s+Update-Chezmoi'
     }
 
     It "Should pull without applying, so the old config is never used to apply" {

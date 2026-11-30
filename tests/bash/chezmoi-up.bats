@@ -89,6 +89,13 @@ _run_up() {
 	[[ "$output" =~ "chezmoi-up" ]]
 }
 
+@test "chezmoi-up: czup runs the same helper" {
+	run bash -c "shopt -s expand_aliases; source '${SCRIPT}'
+czup --help"
+	[ "$status" -eq 0 ]
+	[[ "$output" =~ "Usage: chezmoi-up" ]]
+}
+
 @test "chezmoi-up: errors when chezmoi is not installed" {
 	PATH="/usr/bin:/bin" run bash -c "source '${SCRIPT}'; chezmoi-up"
 	[ "$status" -eq 1 ]
@@ -275,6 +282,13 @@ source '${FISH_FUNC}'; chezmoi_up $*; echo \"rc=\$status\""
 @test "chezmoi_up (fish): czu alias is defined in aliases.fish" {
 	run grep -F "alias czu 'chezmoi_up'" "${REPO_ROOT}/home/dot_config/fish/conf.d/aliases.fish"
 	[ "$status" -eq 0 ]
+}
+
+@test "chezmoi_up (fish): czup runs the same helper" {
+	command -v fish >/dev/null 2>&1 || skip "fish not installed"
+	run fish --no-config -c "source '${FISH_FUNC}'; source '${REPO_ROOT}/home/dot_config/fish/conf.d/aliases.fish'; czup --help"
+	[ "$status" -eq 0 ]
+	[[ "$output" =~ "Usage: chezmoi_up" ]]
 }
 
 # --- branch guard -----------------------------------------------------------

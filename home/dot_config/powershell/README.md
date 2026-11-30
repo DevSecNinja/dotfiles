@@ -82,7 +82,7 @@ Invoke-WingetUpgrade -CountdownSeconds 0
 Invoke-WingetUpgrade -Force
 ```
 
-**Note:** Winget upgrades are intentionally decoupled from `chezmoi update`. Run `wup` / `winup` whenever you want to upgrade installed packages, similar to how `brewup` works on Linux/macOS. You can cancel the upgrade by pressing Ctrl+C during the 3-second countdown.
+**Note:** Winget upgrades are intentionally decoupled from `chezmoi update`. Run `wup` / `winup` whenever you want to upgrade installed packages, similar to how `brewup` works on Linux/macOS. Afterward, the command suggests running `czu` separately to update and apply dotfiles. You can cancel the upgrade by pressing Ctrl+C during the 3-second countdown.
 
 ## Customization
 

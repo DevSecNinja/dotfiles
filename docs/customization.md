@@ -67,11 +67,11 @@ chezmoi verify
 `chezmoi update && chezmoi init && chezmoi apply` is the usual dance after a
 change lands. The `chezmoi-up` helper does it for you, in every shell:
 
-| Shell      | Command          | Alias                             |
-| ---------- | ---------------- | --------------------------------- |
-| Bash / Zsh | `chezmoi-up`     | `czu`                             |
-| fish       | `chezmoi_up`     | `czu`                             |
-| PowerShell | `Update-Chezmoi` | `chezmoi-up`, `chezmoi_up`, `czu` |
+| Shell      | Command          | Alias                                     |
+| ---------- | ---------------- | ----------------------------------------- |
+| Bash / Zsh | `chezmoi-up`     | `czu`, `czup`                             |
+| fish       | `chezmoi_up`     | `czu`, `czup`                             |
+| PowerShell | `Update-Chezmoi` | `chezmoi-up`, `chezmoi_up`, `czu`, `czup` |
 
 Before those steps it checks which branch the source repository is on, then
 runs three steps and **stops at the first failure**, so a failed pull can never
@@ -95,6 +95,9 @@ be followed by an apply of half-updated source:
 
 Pass `--force-init` (`-ForceInit` in PowerShell) to regenerate the config even
 when the template is unchanged.
+
+After `macup` or `winup`, a suggestion reminds you to run `czu` separately.
+Those commands do not update or apply dotfiles themselves.
 
 ```console
 $ czu
