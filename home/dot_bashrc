@@ -17,6 +17,12 @@ if [ -f "$HOME/.config/shell/config.bash" ]; then
 	source "$HOME/.config/shell/config.bash"
 fi
 
+# Rust toolchain (rustup), only when installed
+if [ -f "$HOME/.cargo/env" ]; then
+	# shellcheck source=/dev/null
+	. "$HOME/.cargo/env"
+fi
+
 # Bash completion
 if ! shopt -oq posix; then
 	if [ -f /usr/share/bash-completion/bash_completion ]; then
