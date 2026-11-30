@@ -108,8 +108,15 @@ be followed by an apply of half-updated source:
 Pass `--force-init` (`-ForceInit` in PowerShell) to regenerate the config even
 when the template is unchanged.
 
-After `macup` or `winup`, a suggestion reminds you to run `czu` separately.
-Those commands do not update or apply dotfiles themselves.
+On Linux, `linup` updates APT or DNF packages and runs `brewup` if Homebrew
+is installed. It asks for confirmation before making changes; `linup --yes`
+is suitable for unattended runs. `linup --dry-run` previews using cached
+package metadata without refreshing it. APT upgrades do not include packages
+that require a full upgrade. Neither command restarts the machine.
+
+After a successful `linup`, `macup`, or `winup`, a suggestion reminds you to
+run `czu` separately. Those commands do not update or apply dotfiles themselves.
+Existing automatic package upgrades during chezmoi apply remain unchanged.
 
 ```console
 $ czu

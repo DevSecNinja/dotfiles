@@ -89,6 +89,7 @@ Invoke-Pester -Path ./tests/powershell -Tag "Pipeline"
 
 - `brewup.bats` - Tests Homebrew update/upgrade wrapper
 - `macup.bats` - Tests macOS update wrapper (brewup + softwareupdate)
+- `linup.bats` - Tests Linux updates using mocked package managers
 - `file-set-execution-bit.bats` - Tests shell script executable bit management
 - `find-broken-symlinks.bats` - Tests broken symlink detection and cleanup
 - `get-external-ip.bats` - Tests external IP detection function ✨
