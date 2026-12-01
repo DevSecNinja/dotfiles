@@ -32,9 +32,11 @@
     "gpu",
     "memory",
     "swap",
-{{- if eq .chezmoi.os "linux" }}
+{{- if get . "wsl" }}
+    // Skip read-only mounts: WSL mounts its kernel headers image read-only at
+    // /usr/src/linux-headers-*, and it always reads 100% full. WSL only, so a
+    // read-only root on other systems (or macOS's sealed / volume) stays visible.
     {
-      "//": "Skip read-only mounts such as WSL's /usr/src/linux-headers-* image, which is always 100% full and says nothing about free space. Linux only: macOS mounts its sealed system volume at / read-only.",
       "type": "disk",
       "showReadOnly": false
     },
