@@ -32,7 +32,15 @@
     "gpu",
     "memory",
     "swap",
+{{- if eq .chezmoi.os "linux" }}
+    {
+      "//": "Skip read-only mounts such as WSL's /usr/src/linux-headers-* image, which is always 100% full and says nothing about free space. Linux only: macOS mounts its sealed system volume at / read-only.",
+      "type": "disk",
+      "showReadOnly": false
+    },
+{{- else }}
     "disk",
+{{- end }}
     "localip",
     "battery",
     "poweradapter",

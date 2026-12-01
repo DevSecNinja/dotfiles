@@ -184,6 +184,10 @@ only, because fastfetch otherwise appends the product version — on OEM hardwar
 that is a long firmware/SKU string such as `124I:00108T:000M:...` that pushes the
 useful part off the line.
 
+On Linux the `Disk` module also skips read-only mounts. Under WSL that hides the
+kernel headers image at `/usr/src/linux-headers-*`, which always reads 100% full.
+macOS keeps the default because its sealed system volume at `/` is read-only.
+
 ### Extra status lines
 
 The banner carries a few extra lines that only appear when they have something
