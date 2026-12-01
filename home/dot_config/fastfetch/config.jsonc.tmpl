@@ -32,7 +32,17 @@
     "gpu",
     "memory",
     "swap",
+{{- if get . "wsl" }}
+    // Skip read-only mounts: WSL mounts its kernel headers image read-only at
+    // /usr/src/linux-headers-*, and it always reads 100% full. WSL only, so a
+    // read-only root on other systems (or macOS's sealed / volume) stays visible.
+    {
+      "type": "disk",
+      "showReadOnly": false
+    },
+{{- else }}
     "disk",
+{{- end }}
     "localip",
     "battery",
     "poweradapter",
