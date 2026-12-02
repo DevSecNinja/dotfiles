@@ -128,4 +128,4 @@ setting — `gh`, for example, has `gh config set browser`. Clear it with
 [opauth]: https://www.1password.dev/ssh/agent/security#authorization-model
 [interop]: https://learn.microsoft.com/windows/wsl/wsl-config#interop-settings
 [wslu]: https://wslutiliti.es/wslu/
-[wsluarchive]: https://github.com/wslutilities/wslu
+[wsluarchive]: https://web.archive.org/web/20251113201253/https://github.com/wslutilities/wslu
