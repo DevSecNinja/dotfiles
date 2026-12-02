@@ -235,7 +235,7 @@ The CI pipeline:
 
 **Test Artifacts**:
 
-1. Go to [Actions](../../actions) tab in GitHub
+1. Go to [Actions](https://github.com/DevSecNinja/dotfiles/actions) tab in GitHub
 2. Click on the latest workflow run
 3. Download test result artifacts:
    - `bats-test-results` - Bash test results (TAP format) ✨
