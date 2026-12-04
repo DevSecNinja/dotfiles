@@ -29,13 +29,15 @@ concurrency:
 
 jobs:
   lint:
-    uses: DevSecNinja/.github/.github/workflows/lint.yml@231c380d4f75486e159ed2e3d806bc76ff193a43 # v4.7.0
+    uses: DevSecNinja/.github/.github/workflows/lint.yml@7f47ce5a0a00e8c36357e547fd66e5dac102f072 # v5.3.0
     permissions:
       contents: read
       security-events: write
     with:
       # renovate: datasource=github-releases depName=jdx/mise
       mise-version: "2026.11.9"
+      # The Secret scan caller uploads the gitleaks history (DevSecNinja/.github#677).
+      upload-gitleaks-history: false
       # The linters run from the repo's own mise config (.mise.toml): pin the
       # tools it needs there. Every linter is on by default; turning off
       # gitleaks, trivy, zizmor or checkov needs a repo-steward exception
