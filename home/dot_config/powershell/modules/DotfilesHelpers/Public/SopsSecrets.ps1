@@ -160,9 +160,9 @@ function Invoke-SopsOp {
         Modes:
           Edit      `sops edit` in VS Code (`code --wait`), then the repo
                     validator when -Variable is given. The editor file is
-                    plaintext under %TEMP%\<digits>\; see
-                    Set-VSCodeLocalHistoryExclude for keeping it out of VS Code
-                    Local History.
+                    plaintext under %TEMP%\<digits>\; keep it
+                                        out of VS Code Local History with a workspace-level
+                                        workbench.localHistory.exclude (see docs/sops-secrets.md).
           Generate  Add the GENERATE sentinel for each missing NAME=BYTES
                     variable (`sops set --value-stdin`), run
                     scripts/generate-sops-secrets.sh, then the validator.
@@ -341,14 +341,8 @@ function Invoke-SopsOp {
         'Edit' {
             Write-Host "  - $File opens in VS Code via sops as a PLAINTEXT temp file under %TEMP%; close the editor to re-encrypt it."
             Write-Host "  - Changed file: $File (re-encrypted in place)."
-            # Each installation is checked on its own: another editor's exclusion
-            # says nothing about the one `code` launches.
-            $installs = @(Get-VSCodeUserSettingsPath | Where-Object { Test-Path -LiteralPath (Split-Path -Parent $_) -PathType Container })
-            $unprotected = if ($installs.Count -eq 0) { @('(no VS Code user settings found)') }
-            else { @($installs | Where-Object { -not (Test-VSCodeLocalHistoryExcluded -SettingsPath $_ -Pattern '**/secret*.sops.env') }) }
-            foreach ($location in $unprotected) {
-                Write-Warning "VS Code Local History is not excluded for secret*.sops.env in $location, so the plaintext editor file may be kept in %APPDATA%\Code\User\History. To add the exclusion, run: pwsh -NoProfile -File `"`$(chezmoi source-path)\.chezmoiscripts\windows\run_onchange_50-set-vscode-local-history-exclude.ps1`" (see docs/sops-secrets.md)."
-            }
+            # Static reminder only: the user's VS Code settings are never read or changed.
+            Write-Host '  - Note: VS Code Local History can keep a copy of the plaintext temp file. Make sure workbench.localHistory.exclude covers secret*.sops.env in the repository workspace settings (.vscode/settings.json); see docs/sops-secrets.md.'
         }
         'Generate' {
             Write-Host "  - Changed file: $File (GENERATE sentinels added for missing variables, random values written encrypted; existing values are preserved)."

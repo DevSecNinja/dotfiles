@@ -92,8 +92,9 @@ VS Code Local History keeps a copy of edited files under
 `%APPDATA%\Code\User\History\<hash>\`, which would leave plaintext secrets on
 disk after the editor closes.
 
-`chezmoi apply` therefore merges these entries into the user-level
-`workbench.localHistory.exclude` setting of VS Code and VS Code Insiders:
+These dotfiles do **not** change your VS Code user settings. Configure the
+exclusion in the workspace settings of the repository that holds the SOPS
+files (`.vscode/settings.json`):
 
 ```json
 "workbench.localHistory.exclude": {
@@ -103,28 +104,9 @@ disk after the editor closes.
 }
 ```
 
-The merge adds only missing entries and keeps every other setting and comment.
-A timestamped `.bak` is written next to `settings.json` before a change. A
-missing `settings.json` is created exclusively (it never overwrites a file that
-appears in the meantime) when the VS Code user directory exists. A VS Code
-install that was never started is skipped with exit code 0, so chezmoi records
-that run and does not repeat it. A file that cannot be parsed is left
-untouched and makes the script exit non-zero, so chezmoi retries it on the
-next `chezmoi apply`.
-
-`Invoke-SopsOp -Mode Edit` warns for every VS Code installation whose
-`settings.json` does not enable the exclusion (a missing, commented-out or
-`false` entry does not count, and another installation's settings are not
-accepted as proof). After installing or first starting VS Code, or after
-fixing a skipped run, rerun the script yourself; a plain `chezmoi apply` does
-not rerun it unless the script changed:
-
-```powershell
-pwsh -NoProfile -File "$(chezmoi source-path)\.chezmoiscripts\windows\run_onchange_50-set-vscode-local-history-exclude.ps1"
-```
-
-The patterns live in
-`home/.chezmoiscripts/windows/run_onchange_50-set-vscode-local-history-exclude.ps1`.
+`Invoke-SopsOp -Mode Edit` prints a static reminder about this in its
+disclosure. It never reads or modifies any `settings.json`, so it cannot tell
+whether the exclusion is in place.
 
 Existing history copies are not removed. Check
 `%APPDATA%\Code\User\History` for old `secret*.sops.env` entries and delete
@@ -132,10 +114,9 @@ them yourself.
 
 ## Troubleshooting
 
-| Symptom                                           | Fix                                                                                     |
-| ------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `Could not resolve sops with 'mise which sops'`   | Run `mise install` in the target repository.                                            |
-| `Git Bash ... was not found`                      | Install Git for Windows.                                                                |
-| `does not look like a SOPS-encrypted dotenv file` | The file has no `sops_version=` line; check the path.                                   |
-| Step failed with exit code N                      | Read the message above it, fix the cause, run the command again.                        |
-| Exclude entries missing in `settings.json`        | Rerun the script from the Local History section; a plain `chezmoi apply` is not enough. |
+| Symptom                                           | Fix                                                              |
+| ------------------------------------------------- | ---------------------------------------------------------------- |
+| `Could not resolve sops with 'mise which sops'`   | Run `mise install` in the target repository.                     |
+| `Git Bash ... was not found`                      | Install Git for Windows.                                         |
+| `does not look like a SOPS-encrypted dotenv file` | The file has no `sops_version=` line; check the path.            |
+| Step failed with exit code N                      | Read the message above it, fix the cause, run the command again. |

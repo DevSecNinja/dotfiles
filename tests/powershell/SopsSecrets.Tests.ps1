@@ -70,7 +70,6 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
                 Mock Get-SopsGitBashPath { 'C:\Program Files\Git\bin\bash.exe' }
                 Mock Get-SopsOpConfirmation { $true }
                 Mock Write-Host { }
-                Mock Get-VSCodeUserSettingsPath { @() }
                 Mock Write-Warning { }
                 Mock Invoke-SopsOpNative {
                     if ($FilePath -eq 'mise') {
@@ -154,38 +153,12 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
             }
         }
 
-        It "Should warn in Edit mode when VS Code Local History is not excluded" {
+        It "Should print a static Local History reminder in Edit mode without reading VS Code settings" {
             InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
                 param($Repo, $Ref)
                 Invoke-SopsOp -File 'secret.sops.env' -Reference $Ref -RepoRoot $Repo -Force
-                Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -match 'Local History' }
-            }
-        }
-
-        It "Should warn per installation and not accept another editor's exclusion as proof" {
-            $stable = Join-Path $script:repo.FullName 'Code\User'
-            $insiders = Join-Path $script:repo.FullName 'Insiders\User'
-            New-Item -ItemType Directory -Path $stable, $insiders -Force | Out-Null
-            Set-Content -LiteralPath (Join-Path $stable 'settings.json') -Value ('{ // "workbench.localHistory.exclude": { "**/secret*.sops.env": true }' + "`n}")
-            Set-Content -LiteralPath (Join-Path $insiders 'settings.json') -Value '{ "workbench.localHistory.exclude": { "**/secret*.sops.env": true } }'
-            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref; Stable = (Join-Path $stable 'settings.json'); Insiders = (Join-Path $insiders 'settings.json') } {
-                param($Repo, $Ref, $Stable, $Insiders)
-                Mock Get-VSCodeUserSettingsPath { @($Stable, $Insiders) }
-                Invoke-SopsOp -File 'secret.sops.env' -Reference $Ref -RepoRoot $Repo -Force
-                Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like "*$Stable*" }
-                Should -Invoke Write-Warning -Times 0 -Exactly -ParameterFilter { $Message -like "*$Insiders*" }
-            }
-        }
-
-        It "Should not warn when every installation has the exclusion enabled" {
-            $stable = Join-Path $script:repo.FullName 'Code\User'
-            New-Item -ItemType Directory -Path $stable -Force | Out-Null
-            Set-Content -LiteralPath (Join-Path $stable 'settings.json') -Value '{ "workbench.localHistory.exclude": { "**/secret*.sops.env": true } }'
-            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref; Stable = (Join-Path $stable 'settings.json') } {
-                param($Repo, $Ref, $Stable)
-                Mock Get-VSCodeUserSettingsPath { @($Stable) }
-                Invoke-SopsOp -File 'secret.sops.env' -Reference $Ref -RepoRoot $Repo -Force
-                Should -Invoke Write-Warning -Times 0 -Exactly
+                Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -like '*Local History*' }
+                Should -Not -Invoke Write-Warning
             }
         }
 
@@ -233,7 +206,6 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
                 Mock Get-SopsGitBashPath { 'C:\Program Files\Git\bin\bash.exe' }
                 Mock Get-SopsOpConfirmation { $true }
                 Mock Write-Host { }
-                Mock Get-VSCodeUserSettingsPath { @() }
                 Mock Write-Warning { }
             }
         }
@@ -295,7 +267,6 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
                 Mock Get-Command { [pscustomobject]@{ Name = 'op' } } -ParameterFilter { $Name -eq 'op' }
                 Mock Get-SopsGitBashPath { 'C:\Program Files\Git\bin\bash.exe' }
                 Mock Write-Host { }
-                Mock Get-VSCodeUserSettingsPath { @() }
                 Mock Write-Warning { }
                 Mock Invoke-SopsOpNative { [pscustomobject]@{ ExitCode = 0; Output = 'C:\tools\sops.exe' } }
                 { Invoke-SopsOp -File 'secret.sops.env' -RepoRoot $Repo -Force } | Should -Not -Throw
@@ -306,7 +277,6 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
             InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
                 param($Repo, $Ref)
                 $script:MiseDir = $null
-                Mock Get-VSCodeUserSettingsPath { @() }
                 Mock Write-Warning { }
                 Mock Get-Command { [pscustomobject]@{ Name = 'op' } } -ParameterFilter { $Name -eq 'op' }
                 Mock Get-SopsGitBashPath { 'C:\Program Files\Git\bin\bash.exe' }

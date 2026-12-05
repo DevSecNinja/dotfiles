@@ -85,9 +85,6 @@
 
         # SOPS secrets via 1Password
         'Invoke-SopsOp'
-
-        # VS Code user settings
-        'Set-VSCodeLocalHistoryExclude'
     )
 
     # No cmdlets, variables, or aliases exported from this module

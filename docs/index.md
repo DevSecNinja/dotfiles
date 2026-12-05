@@ -47,7 +47,7 @@ understand how everything fits together.
 - [Development Tools](development-tools.md) &mdash; Task, mise, and
     lefthook workflows.
 - [SOPS Secrets (Windows)](sops-secrets.md) &mdash; Edit SOPS files with an
-    Age key from 1Password, and keep plaintext out of VS Code Local History.
+    Age key from 1Password.
 - [Contributing](contributing.md) &mdash; Make changes and validate them.
 
 ## 📄 License
