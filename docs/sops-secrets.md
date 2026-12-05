@@ -60,8 +60,8 @@ Bash:
 - `scripts/validate-sops-secrets.sh <file> <VAR names>`
 - `scripts/generate-sops-secrets.sh <file> NAME=BYTES ...` (Generate mode)
 
-`sops` is resolved with `mise which sops`, so run `mise install` in that
-repository first. Git for Windows must be installed: the helper uses
+`sops` is resolved with `mise which sops` from the target repository root, so
+run `mise install` in that repository first. Git for Windows must be installed: the helper uses
 `Git\bin\bash.exe` explicitly because a plain `bash` on PATH can be the WSL
 launcher, where mise and `SOPS_BIN` are invisible.
 
@@ -75,6 +75,12 @@ confirmation:
     reference is read, and nothing in 1Password changes,
 - that Edit mode opens a plaintext temp file,
 - which file changes.
+
+`op run` resolves every `op://` value in the inherited environment, not only
+the Age key reference. The helper therefore refuses to run when another
+environment variable holds an `op://` reference (it names the variable, never
+the value); unset it for that session first. `SOPS_OP_REFERENCE` is allowed
+when it is the reference in use.
 
 A failed step is **never retried automatically**. The error contains only the
 step name and exit code; fix the cause and run the command again.
@@ -98,9 +104,13 @@ disk after the editor closes.
 ```
 
 The merge adds only missing entries and keeps every other setting and comment.
-A timestamped `.bak` is written next to `settings.json` before a change, and
-a file that cannot be parsed is left untouched with a warning. The patterns
-live in
+A timestamped `.bak` is written next to `settings.json` before a change. A
+missing `settings.json` is created (without a backup) when the VS Code user
+directory exists; a VS Code install that was never started is skipped. A file
+that cannot be parsed is left untouched and makes the chezmoi script exit
+non-zero, so chezmoi does not record the run and retries it on the next
+`chezmoi apply`. `Invoke-SopsOp -Mode Edit` also warns when no VS Code
+`settings.json` contains the exclusion. The patterns live in
 `home/.chezmoiscripts/windows/run_onchange_50-set-vscode-local-history-exclude.ps1`.
 
 Existing history copies are not removed. Check
@@ -109,10 +119,10 @@ them yourself.
 
 ## Troubleshooting
 
-| Symptom                                           | Fix                                                                      |
-| ------------------------------------------------- | ------------------------------------------------------------------------ |
-| `Could not resolve sops with 'mise which sops'`   | Run `mise install` in the target repository.                             |
-| `Git Bash ... was not found`                      | Install Git for Windows.                                                 |
-| `does not look like a SOPS-encrypted dotenv file` | The file has no `sops_version=` line; check the path.                    |
-| Step failed with exit code N                      | Read the message above it, fix the cause, run the command again.         |
-| Exclude entries missing in `settings.json`        | Run `chezmoi apply`; a parse error in the file is reported as a warning. |
+| Symptom                                           | Fix                                                                          |
+| ------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `Could not resolve sops with 'mise which sops'`   | Run `mise install` in the target repository.                                 |
+| `Git Bash ... was not found`                      | Install Git for Windows.                                                     |
+| `does not look like a SOPS-encrypted dotenv file` | The file has no `sops_version=` line; check the path.                        |
+| Step failed with exit code N                      | Read the message above it, fix the cause, run the command again.             |
+| Exclude entries missing in `settings.json`        | Run `chezmoi apply`; a parse error in the file fails the script until fixed. |

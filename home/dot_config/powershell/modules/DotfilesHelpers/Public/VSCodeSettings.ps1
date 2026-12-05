@@ -79,6 +79,58 @@ function Get-JsonCommentMask {
     return -join $chars
 }
 
+function Find-JsonTopLevelObjectStart {
+    <#
+    .SYNOPSIS
+    Returns the index just after the opening brace of a top-level object property.
+
+    .DESCRIPTION
+    Works on comment-masked text (see Get-JsonCommentMask). Only a property at
+    nesting depth 1 matches, so a same-named key inside a nested object is
+    ignored. Returns -1 when the property is absent or is not an object.
+    #>
+    [CmdletBinding()]
+    [OutputType([int])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Mask,
+
+        [Parameter(Mandatory)]
+        [string]$Name
+    )
+
+    $depth = 0
+    $len = $Mask.Length
+    $i = 0
+    while ($i -lt $len) {
+        $c = $Mask[$i]
+        if ($c -eq '"') {
+            $start = $i + 1
+            $i++
+            while ($i -lt $len -and $Mask[$i] -ne '"') {
+                if ($Mask[$i] -eq '\') { $i++ }
+                $i++
+            }
+            $text = if ($i -le $len) { $Mask.Substring($start, [Math]::Min($i, $len) - $start) } else { '' }
+            $i++
+            if ($depth -eq 1 -and $text -ceq $Name) {
+                $rest = $Mask.Substring([Math]::Min($i, $len))
+                $m = [regex]::Match($rest, '^\s*:\s*\{')
+                if ($m.Success) {
+                    return $i + $m.Length
+                }
+            }
+            continue
+        }
+
+        if ($c -eq '{' -or $c -eq '[') { $depth++ }
+        elseif ($c -eq '}' -or $c -eq ']') { $depth-- }
+        $i++
+    }
+
+    return -1
+}
+
 function Get-VSCodeUserSettingsPath {
     <#
     .SYNOPSIS
@@ -117,10 +169,14 @@ function Set-VSCodeLocalHistoryExclude {
     settings, comments and formatting are preserved, and patterns that are
     already present (with any value) are left as they are. A timestamped .bak
     copy is written before a changed file is saved. Files that do not exist are
-    skipped; VS Code creates the file itself.
+    skipped, unless -CreateIfMissing is given and the VS Code user directory
+    already exists.
 
     .PARAMETER Pattern
     Glob patterns to exclude from Local History.
+
+    .PARAMETER CreateIfMissing
+    Create settings.json when it is absent but its parent directory exists.
 
     .PARAMETER SettingsPath
     One or more settings.json paths. Defaults to the VS Code and VS Code
@@ -134,7 +190,10 @@ function Set-VSCodeLocalHistoryExclude {
         [string[]]$Pattern,
 
         [Parameter()]
-        [string[]]$SettingsPath
+        [string[]]$SettingsPath,
+
+        [Parameter()]
+        [switch]$CreateIfMissing
     )
 
     if (-not $SettingsPath) {
@@ -145,13 +204,23 @@ function Set-VSCodeLocalHistoryExclude {
     $results = @()
 
     foreach ($path in $SettingsPath) {
-        if (-not (Test-Path -LiteralPath $path)) {
-            Write-Verbose "VS Code settings not found at: $path (skipping)"
-            continue
+        $exists = Test-Path -LiteralPath $path
+        $createNew = $false
+        if (-not $exists) {
+            # Only create settings.json when the VS Code user directory exists,
+            # so an uninstalled editor is not given a stray profile folder.
+            if ($CreateIfMissing -and (Test-Path -LiteralPath (Split-Path -Parent $path) -PathType Container)) {
+                $createNew = $true
+            }
+            else {
+                Write-Verbose "VS Code settings not found at: $path (skipping)"
+                continue
+            }
         }
 
         try {
-            $raw = Get-Content -LiteralPath $path -Raw -ErrorAction Stop
+            # UTF-8 explicitly: Windows PowerShell 5.1 would read a BOM-less file as ANSI.
+            $raw = if ($createNew) { '' } else { [System.IO.File]::ReadAllText($path, (New-Object System.Text.UTF8Encoding($false))) }
             if ([string]::IsNullOrWhiteSpace($raw)) {
                 $raw = '{}'
             }
@@ -187,11 +256,10 @@ function Set-VSCodeLocalHistoryExclude {
             ) -join ",$nl"
 
             if ($existingProp) {
-                $match = [regex]::Match($mask, '"workbench\.localHistory\.exclude"\s*:\s*\{')
-                if (-not $match.Success) {
+                $insertAt = Find-JsonTopLevelObjectStart -Mask $mask -Name $key
+                if ($insertAt -lt 0) {
                     throw "Could not locate '$key' in the file text"
                 }
-                $insertAt = $match.Index + $match.Length
                 $insert = if ($current.Count -gt 0) { "$nl$entries," } else { "$nl$entries$nl    " }
             }
             else {
@@ -216,8 +284,10 @@ function Set-VSCodeLocalHistoryExclude {
             }
 
             if ($PSCmdlet.ShouldProcess($path, "Add $($missing.Count) pattern(s) to $key")) {
-                $backup = "$path.$(Get-Date -Format 'yyyyMMddHHmmss').bak"
-                Copy-Item -LiteralPath $path -Destination $backup -ErrorAction Stop
+                if (-not $createNew) {
+                    $backup = "$path.$(Get-Date -Format 'yyyyMMddHHmmss').bak"
+                    Copy-Item -LiteralPath $path -Destination $backup -ErrorAction Stop
+                }
                 [System.IO.File]::WriteAllText($path, $updated, (New-Object System.Text.UTF8Encoding($false)))
                 Write-Host "[OK] Added $($missing.Count) pattern(s) to $key at: $path" -ForegroundColor Green
                 $results += [pscustomobject]@{ Path = $path; Changed = $true; Status = 'Updated'; Added = $missing }

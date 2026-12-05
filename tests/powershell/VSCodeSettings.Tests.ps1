@@ -159,6 +159,39 @@ Describe "Set-VSCodeLocalHistoryExclude Function" -Tag "Unit" {
         $result.Status | Should -Be 'WhatIf'
         (Get-Content -LiteralPath $script:settingsPath -Raw) | Should -Be $original
     }
+
+    It "Should add to the top-level key, not a same-named key in a nested object" {
+        $original = '{ "nested": { "workbench.localHistory.exclude": { "x": true } }, "workbench.localHistory.exclude": { "y": true } }'
+        [System.IO.File]::WriteAllText($script:settingsPath, $original)
+
+        $result = Set-VSCodeLocalHistoryExclude -Pattern $script:Patterns -SettingsPath $script:settingsPath
+
+        $result.Status | Should -Be 'Updated'
+        $json = script:ConvertFrom-Jsonc -Text (Get-Content -LiteralPath $script:settingsPath -Raw)
+        @($json.nested.'workbench.localHistory.exclude'.PSObject.Properties.Name) | Should -Be @('x')
+        Read-Names -Path $script:settingsPath | Should -Contain 'y'
+        Read-Names -Path $script:settingsPath | Should -Contain '**/secret*.sops.env'
+    }
+
+    It "Should keep non-ASCII text in a BOM-less UTF-8 file intact" {
+        $utf8 = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($script:settingsPath, "{ `"a`": `"caf$([char]0xE9) $([char]0x20AC)`" }", $utf8)
+
+        Set-VSCodeLocalHistoryExclude -Pattern $script:Patterns -SettingsPath $script:settingsPath | Out-Null
+
+        $text = [System.IO.File]::ReadAllText($script:settingsPath, $utf8)
+        $text | Should -Match "caf$([char]0xE9) $([char]0x20AC)"
+    }
+
+    It "Should create a missing settings file only with -CreateIfMissing and an existing directory" {
+        Set-VSCodeLocalHistoryExclude -Pattern $script:Patterns -SettingsPath $script:settingsPath -CreateIfMissing | Select-Object -ExpandProperty Status | Should -Be 'Updated'
+        Read-Names -Path $script:settingsPath | Should -Be $script:Patterns
+        @(Get-ChildItem -Path "$($script:settingsPath).*.bak" -ErrorAction SilentlyContinue).Count | Should -Be 0
+
+        $orphan = Join-Path $script:TestDir.FullName "no-such-dir-$(Get-Random)\settings.json"
+        Set-VSCodeLocalHistoryExclude -Pattern $script:Patterns -SettingsPath $orphan -CreateIfMissing | Should -BeNullOrEmpty
+        Test-Path -LiteralPath $orphan | Should -BeFalse
+    }
 }
 
 Describe "VS Code Local History exclude chezmoi script" -Tag "Unit" {
@@ -179,6 +212,12 @@ Describe "VS Code Local History exclude chezmoi script" -Tag "Unit" {
 
     It "Should call the helper" {
         $script:ScriptContent | Should -Match 'Set-VSCodeLocalHistoryExclude\s+-Pattern'
+    }
+
+    It "Should create a missing settings file and fail on an error result so chezmoi retries" {
+        $script:ScriptContent | Should -Match '-CreateIfMissing'
+        $script:ScriptContent | Should -Match "Status -eq 'Error'"
+        $script:ScriptContent | Should -Match 'exit 1'
     }
 
     It "Should contain only ASCII" {

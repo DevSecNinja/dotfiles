@@ -42,9 +42,10 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
         $script:ref = 'op://fake-vault/fake-item/fake-field'
         $script:savedBin = $env:SOPS_BIN
         $script:savedEditor = $env:SOPS_EDITOR
+        $script:savedRefs = @(Get-ChildItem -Path Env: | Where-Object { $_.Value -match '^\s*op://' } | ForEach-Object { , @($_.Name, $_.Value) })
         $env:SOPS_EDITOR = 'previous-editor'
         Remove-Item Env:SOPS_BIN -ErrorAction SilentlyContinue
-        Remove-Item Env:SOPS_OP_REFERENCE -ErrorAction SilentlyContinue
+        foreach ($saved in $script:savedRefs) { Remove-Item -LiteralPath "Env:$($saved[0])" -ErrorAction SilentlyContinue }
     }
 
     AfterEach {
@@ -52,6 +53,9 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
         $env:SOPS_EDITOR = $script:savedEditor
         if ($null -eq $script:savedBin) { Remove-Item Env:SOPS_BIN -ErrorAction SilentlyContinue }
         if ($null -eq $script:savedEditor) { Remove-Item Env:SOPS_EDITOR -ErrorAction SilentlyContinue }
+        Remove-Item Env:SOPS_OP_REFERENCE -ErrorAction SilentlyContinue
+        Remove-Item Env:OTHER_TOKEN -ErrorAction SilentlyContinue
+        foreach ($saved in $script:savedRefs) { Set-Item -LiteralPath "Env:$($saved[0])" -Value $saved[1] }
         Remove-Item -Recurse -Force $script:repo.FullName -ErrorAction SilentlyContinue
     }
 
@@ -63,6 +67,8 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
                 Mock Get-SopsGitBashPath { 'C:\Program Files\Git\bin\bash.exe' }
                 Mock Get-SopsOpConfirmation { $true }
                 Mock Write-Host { }
+                Mock Get-VSCodeUserSettingsPath { @() }
+                Mock Write-Warning { }
                 Mock Invoke-SopsOpNative {
                     if ($FilePath -eq 'mise') {
                         return [pscustomobject]@{ ExitCode = 0; Output = 'C:\tools\mise\sops.exe' }
@@ -145,6 +151,14 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
             }
         }
 
+        It "Should warn in Edit mode when VS Code Local History is not excluded" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                Invoke-SopsOp -File 'secret.sops.env' -Reference $Ref -RepoRoot $Repo -Force
+                Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -match 'Local History' }
+            }
+        }
+
         It "Should skip the prompt with -Force" {
             InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
                 param($Repo, $Ref)
@@ -189,6 +203,8 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
                 Mock Get-SopsGitBashPath { 'C:\Program Files\Git\bin\bash.exe' }
                 Mock Get-SopsOpConfirmation { $true }
                 Mock Write-Host { }
+                Mock Get-VSCodeUserSettingsPath { @() }
+                Mock Write-Warning { }
             }
         }
 
@@ -227,6 +243,53 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
             }
         }
 
+        It "Should reject other inherited op:// variables without echoing their values" {
+            $env:OTHER_TOKEN = 'op://other-vault/other-item/other-secret'
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                Mock Get-Command { [pscustomobject]@{ Name = 'op' } } -ParameterFilter { $Name -eq 'op' }
+                Mock Invoke-SopsOpNative { [pscustomobject]@{ ExitCode = 0; Output = 'x' } }
+                $caught = $null
+                try { Invoke-SopsOp -File 'secret.sops.env' -Reference $Ref -RepoRoot $Repo -Force } catch { $caught = $_ }
+                $caught | Should -Not -BeNullOrEmpty
+                $caught.Exception.Message | Should -Match 'OTHER_TOKEN'
+                $caught.Exception.Message | Should -Not -Match 'other-secret'
+                Should -Invoke Invoke-SopsOpNative -Times 0 -Exactly
+            }
+        }
+
+        It "Should allow SOPS_OP_REFERENCE when it is the reference in use" {
+            $env:SOPS_OP_REFERENCE = $script:ref
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName } {
+                param($Repo)
+                Mock Get-Command { [pscustomobject]@{ Name = 'op' } } -ParameterFilter { $Name -eq 'op' }
+                Mock Get-SopsGitBashPath { 'C:\Program Files\Git\bin\bash.exe' }
+                Mock Write-Host { }
+                Mock Get-VSCodeUserSettingsPath { @() }
+                Mock Write-Warning { }
+                Mock Invoke-SopsOpNative { [pscustomobject]@{ ExitCode = 0; Output = 'C:\tools\sops.exe' } }
+                { Invoke-SopsOp -File 'secret.sops.env' -RepoRoot $Repo -Force } | Should -Not -Throw
+            }
+        }
+
+        It "Should resolve sops from the repository root" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                $script:MiseDir = $null
+                Mock Get-VSCodeUserSettingsPath { @() }
+                Mock Write-Warning { }
+                Mock Get-Command { [pscustomobject]@{ Name = 'op' } } -ParameterFilter { $Name -eq 'op' }
+                Mock Get-SopsGitBashPath { 'C:\Program Files\Git\bin\bash.exe' }
+                Mock Write-Host { }
+                Mock Invoke-SopsOpNative {
+                    if ($FilePath -eq 'mise') { $script:MiseDir = (Get-Location).ProviderPath }
+                    [pscustomobject]@{ ExitCode = 0; Output = 'C:\tools\sops.exe' }
+                }
+                Invoke-SopsOp -File 'secret.sops.env' -Reference $Ref -RepoRoot $Repo -Force
+                $script:MiseDir | Should -Be (Resolve-Path -LiteralPath $Repo).ProviderPath
+            }
+        }
+
         It "Should refuse a file that is not SOPS-encrypted" {
             Set-Content -LiteralPath (Join-Path $script:repo.FullName 'plain.env') -Value 'A=1'
             InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
@@ -253,6 +316,19 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
                 { Invoke-SopsOp -Mode Generate -File 'secret.sops.env' -Variable 'A=8' -Reference $Ref -RepoRoot $Repo -Force } |
                     Should -Throw '*NAME=BYTES*'
             }
+        }
+    }
+
+    Context "Native argument quoting" {
+        It "Should deliver embedded double quotes to the native process" {
+            $script = Join-Path $script:repo.FullName 'echo-arg.ps1'
+            Set-Content -LiteralPath $script -Value 'param($v) [Console]::Out.Write($v)'
+            $pwshPath = (Get-Process -Id $PID).Path
+            $result = InModuleScope DotfilesHelpers -Parameters @{ Pwsh = $pwshPath; Script = $script } {
+                param($Pwsh, $Script)
+                Invoke-SopsOpNative -FilePath $Pwsh -ArgumentList @('-NoProfile', '-File', $Script, '["NAME"]') -Capture
+            }
+            (@($result.Output) -join '') | Should -Be '["NAME"]'
         }
     }
 

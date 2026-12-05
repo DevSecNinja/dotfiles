@@ -38,8 +38,14 @@ $patterns = @(
 )
 
 Write-Host "Excluding SOPS plaintext files from VS Code Local History..." -ForegroundColor Cyan
-$results = Set-VSCodeLocalHistoryExclude -Pattern $patterns
+$results = @(Set-VSCodeLocalHistoryExclude -Pattern $patterns -CreateIfMissing)
 
-if (-not $results) {
-    Write-Host "[SKIP] No VS Code user settings found to update" -ForegroundColor Yellow
+if ($results.Count -eq 0) {
+    Write-Host "[SKIP] No VS Code user directory found to update" -ForegroundColor Yellow
+}
+
+# A non-zero exit keeps chezmoi from recording this run, so the next apply retries.
+if ($results | Where-Object { $_.Status -eq 'Error' }) {
+    Write-Error "Could not update every VS Code settings file; fix the reported problem and run chezmoi apply again."
+    exit 1
 }

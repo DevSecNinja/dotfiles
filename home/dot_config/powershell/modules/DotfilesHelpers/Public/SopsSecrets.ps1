@@ -49,6 +49,13 @@ function Invoke-SopsOpNative {
     )
 
     $output = $null
+    # Windows PowerShell 5.1 (and Legacy argument passing) strips embedded double
+    # quotes from native arguments, which would turn ["NAME"] into [NAME].
+    $argPassing = Get-Variable -Name PSNativeCommandArgumentPassing -ValueOnly -ErrorAction SilentlyContinue
+    if ($PSVersionTable.PSVersion -lt [version]'7.3' -or $argPassing -eq 'Legacy') {
+        $ArgumentList = @($ArgumentList | ForEach-Object { $_.Replace('"', '\"') })
+    }
+
     if ($PSBoundParameters.ContainsKey('InputText')) {
         if ($Capture) { $output = $InputText | & $FilePath @ArgumentList }
         else { $InputText | & $FilePath @ArgumentList | Out-Host }
@@ -228,6 +235,15 @@ function Invoke-SopsOp {
         throw "-Variable is required for -Mode $Mode."
     }
 
+    # `op run` resolves every op:// value in the inherited environment, not only
+    # the env file, so an unrelated reference would be read and passed to the child.
+    $inherited = @(Get-ChildItem -Path Env: | Where-Object {
+            $_.Value -match '^\s*op://' -and -not ($_.Name -eq 'SOPS_OP_REFERENCE' -and $_.Value -ceq $Reference)
+        } | ForEach-Object { $_.Name })
+    if ($inherited.Count -gt 0) {
+        throw "Environment variable(s) hold other 1Password references that 'op run' would also resolve: $($inherited -join ', '). Unset them for this session and run the command again."
+    }
+
     $names = @()
     $generateSpecs = @()
     foreach ($item in $Variable) {
@@ -276,7 +292,14 @@ function Invoke-SopsOp {
     }
 
     $sopsPath = $null
-    $sopsResult = Invoke-SopsOpNative -FilePath 'mise' -ArgumentList @('which', 'sops') -Capture
+    # Resolve sops from the target repository's mise configuration, not the caller's directory.
+    Push-Location $RepoRoot
+    try {
+        $sopsResult = Invoke-SopsOpNative -FilePath 'mise' -ArgumentList @('which', 'sops') -Capture
+    }
+    finally {
+        Pop-Location
+    }
     if ($sopsResult.ExitCode -eq 0 -and $sopsResult.Output) {
         $sopsPath = (@($sopsResult.Output)[0]).ToString().Trim()
     }
@@ -318,6 +341,12 @@ function Invoke-SopsOp {
         'Edit' {
             Write-Host "  - $File opens in VS Code via sops as a PLAINTEXT temp file under %TEMP%; close the editor to re-encrypt it."
             Write-Host "  - Changed file: $File (re-encrypted in place)."
+            $protected = @(Get-VSCodeUserSettingsPath | Where-Object {
+                    (Test-Path -LiteralPath $_) -and ([System.IO.File]::ReadAllText($_) -match 'secret\*\.sops\.env')
+                })
+            if ($protected.Count -eq 0) {
+                Write-Warning 'VS Code Local History is not excluded for secret*.sops.env, so the plaintext editor file may be kept in %APPDATA%\Code\User\History. Run chezmoi apply to add the exclusion.'
+            }
         }
         'Generate' {
             Write-Host "  - Changed file: $File (GENERATE sentinels added for missing variables, random values written encrypted; existing values are preserved)."
