@@ -1,0 +1,265 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+    Pester tests for Invoke-SopsOp (SOPS editing through 1Password).
+
+.DESCRIPTION
+    Every native call (op, mise, sops, Git Bash) goes through Invoke-SopsOpNative,
+    which is mocked here, so no 1Password, sops or Git Bash is needed. The
+    reference used below is a fake placeholder.
+#>
+
+BeforeAll {
+    $script:RepoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+    $modulePath = Join-Path $script:RepoRoot "home/dot_config/powershell/modules/DotfilesHelpers"
+    Get-Module DotfilesHelpers -All | Remove-Module -Force -ErrorAction SilentlyContinue
+    Import-Module $modulePath -Force -DisableNameChecking
+
+    $script:ArtifactsRoot = Join-Path $script:RepoRoot ".test-artifacts"
+    $script:TestDir = New-Item -ItemType Directory -Path (Join-Path $script:ArtifactsRoot "sops-tests-$(Get-Random)") -Force
+}
+
+AfterAll {
+    if (Test-Path $script:TestDir) {
+        Remove-Item -Recurse -Force $script:TestDir.FullName -ErrorAction SilentlyContinue
+    }
+    if ((Test-Path $script:ArtifactsRoot) -and -not (Get-ChildItem -LiteralPath $script:ArtifactsRoot -Force -ErrorAction SilentlyContinue)) {
+        Remove-Item -LiteralPath $script:ArtifactsRoot -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Describe "Invoke-SopsOp Function" -Tag "Unit" {
+    BeforeEach {
+        $script:repo = New-Item -ItemType Directory -Path (Join-Path $script:TestDir.FullName "repo-$(Get-Random)") -Force
+        New-Item -ItemType Directory -Path (Join-Path $script:repo.FullName 'scripts') -Force | Out-Null
+        foreach ($name in 'validate-sops-secrets.sh', 'generate-sops-secrets.sh') {
+            Set-Content -LiteralPath (Join-Path $script:repo.FullName "scripts/$name") -Value '#!/bin/bash'
+        }
+        Set-Content -LiteralPath (Join-Path $script:repo.FullName 'secret.sops.env') -Value @(
+            'EXISTING=ENC[AES256_GCM,data:abc]'
+            'sops_version=3.9.0'
+        )
+        $script:ref = 'op://fake-vault/fake-item/fake-field'
+        $script:savedBin = $env:SOPS_BIN
+        $script:savedEditor = $env:SOPS_EDITOR
+        $env:SOPS_EDITOR = 'previous-editor'
+        Remove-Item Env:SOPS_BIN -ErrorAction SilentlyContinue
+        Remove-Item Env:SOPS_OP_REFERENCE -ErrorAction SilentlyContinue
+    }
+
+    AfterEach {
+        $env:SOPS_BIN = $script:savedBin
+        $env:SOPS_EDITOR = $script:savedEditor
+        if ($null -eq $script:savedBin) { Remove-Item Env:SOPS_BIN -ErrorAction SilentlyContinue }
+        if ($null -eq $script:savedEditor) { Remove-Item Env:SOPS_EDITOR -ErrorAction SilentlyContinue }
+        Remove-Item -Recurse -Force $script:repo.FullName -ErrorAction SilentlyContinue
+    }
+
+    Context "Normal runs" {
+        BeforeEach {
+            InModuleScope DotfilesHelpers {
+                $script:Calls = [System.Collections.ArrayList]::new()
+                Mock Get-Command { [pscustomobject]@{ Name = 'op' } } -ParameterFilter { $Name -eq 'op' }
+                Mock Get-SopsGitBashPath { 'C:\Program Files\Git\bin\bash.exe' }
+                Mock Get-SopsOpConfirmation { $true }
+                Mock Write-Host { }
+                Mock Invoke-SopsOpNative {
+                    if ($FilePath -eq 'mise') {
+                        return [pscustomobject]@{ ExitCode = 0; Output = 'C:\tools\mise\sops.exe' }
+                    }
+                    $envArg = $ArgumentList | Where-Object { $_ -like '--env-file=*' }
+                    [void]$script:Calls.Add([pscustomobject]@{
+                            Args        = $ArgumentList
+                            InputText   = $InputText
+                            EnvFile     = ($envArg -replace '^--env-file=', '')
+                            EnvContent  = (Get-Content -LiteralPath ($envArg -replace '^--env-file=', '') -Raw)
+                            SopsBin     = $env:SOPS_BIN
+                            SopsEditor  = $env:SOPS_EDITOR
+                        })
+                    return [pscustomobject]@{ ExitCode = 0; Output = $null }
+                }
+            }
+        }
+
+        It "Should run sops edit then the validator under op run with the reference in a temp env file" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                Invoke-SopsOp -File 'secret.sops.env' -Variable 'DB_PASSWORD' -Reference $Ref -RepoRoot $Repo -Force
+
+                $script:Calls.Count | Should -Be 2
+                $script:Calls[0].Args | Should -Contain 'edit'
+                $script:Calls[0].Args | Should -Contain 'dotenv'
+                $script:Calls[0].Args | Should -Contain 'secret.sops.env'
+                $script:Calls[0].Args[0] | Should -Be 'run'
+                $script:Calls[0].Args[2] | Should -Be '--'
+                $script:Calls[0].EnvContent | Should -Be "SOPS_AGE_KEY=`"$Ref`"`n"
+                $script:Calls[0].SopsBin | Should -Be 'C:/tools/mise/sops.exe'
+                $script:Calls[0].SopsEditor | Should -Be 'code --wait'
+                $script:Calls[1].Args | Should -Contain 'scripts/validate-sops-secrets.sh'
+                $script:Calls[1].Args | Should -Contain 'DB_PASSWORD'
+            }
+        }
+
+        It "Should clean up the temp env file and restore environment variables" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                Invoke-SopsOp -File 'secret.sops.env' -Variable 'DB_PASSWORD' -Reference $Ref -RepoRoot $Repo -Force
+
+                Test-Path -LiteralPath $script:Calls[0].EnvFile | Should -BeFalse
+                $env:SOPS_BIN | Should -BeNullOrEmpty
+                $env:SOPS_EDITOR | Should -Be 'previous-editor'
+            }
+        }
+
+        It "Should use SOPS_OP_REFERENCE when -Reference is omitted" {
+            $env:SOPS_OP_REFERENCE = $script:ref
+            try {
+                InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                    param($Repo, $Ref)
+                    Invoke-SopsOp -Mode Validate -File 'secret.sops.env' -Variable 'A' -RepoRoot $Repo -Force
+                    $script:Calls[0].EnvContent | Should -Be "SOPS_AGE_KEY=`"$Ref`"`n"
+                }
+            }
+            finally {
+                Remove-Item Env:SOPS_OP_REFERENCE -ErrorAction SilentlyContinue
+            }
+        }
+
+        It "Should never print the reference" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                Invoke-SopsOp -File 'secret.sops.env' -Variable 'A' -Reference $Ref -RepoRoot $Repo -Force
+                Should -Not -Invoke Write-Host -ParameterFilter { "$Object" -like '*fake-vault*' -or "$Object" -like '*op://*' }
+            }
+        }
+
+        It "Should print the disclosure before accessing 1Password and honor a declined prompt" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                Mock Get-SopsOpConfirmation { $false }
+                Invoke-SopsOp -File 'secret.sops.env' -Variable 'A' -Reference $Ref -RepoRoot $Repo
+
+                Should -Invoke Write-Host -ParameterFilter { "$Object" -like '*1Password access disclosure*' }
+                Should -Invoke Get-SopsOpConfirmation -Times 1 -Exactly
+                $script:Calls.Count | Should -Be 0
+            }
+        }
+
+        It "Should skip the prompt with -Force" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                Invoke-SopsOp -File 'secret.sops.env' -Variable 'A' -Reference $Ref -RepoRoot $Repo -Force
+                Should -Invoke Get-SopsOpConfirmation -Times 0 -Exactly
+            }
+        }
+
+        It "Should only add sentinels for variables that are missing in Generate mode" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                Invoke-SopsOp -Mode Generate -File 'secret.sops.env' -Variable 'EXISTING=32', 'NEW_ONE=32' -Reference $Ref -RepoRoot $Repo -Force
+
+                $sets = @($script:Calls | Where-Object { $_.Args -contains 'set' })
+                $sets.Count | Should -Be 1
+                $sets[0].Args | Should -Contain '["NEW_ONE"]'
+                $sets[0].InputText | Should -Be '"GENERATE"'
+                $script:Calls.Count | Should -Be 3
+                $script:Calls[1].Args | Should -Contain 'scripts/generate-sops-secrets.sh'
+                $script:Calls[1].Args | Should -Contain 'EXISTING=32'
+                $script:Calls[2].Args | Should -Contain 'scripts/validate-sops-secrets.sh'
+                $script:Calls[2].Args | Should -Contain 'EXISTING'
+                $script:Calls[2].Args | Should -Not -Contain 'EXISTING=32'
+            }
+        }
+
+        It "Should run only the validator in Validate mode" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                Invoke-SopsOp -Mode Validate -File 'secret.sops.env' -Variable 'A', 'B' -Reference $Ref -RepoRoot $Repo -Force
+                $script:Calls.Count | Should -Be 1
+                $script:Calls[0].Args | Should -Contain 'scripts/validate-sops-secrets.sh'
+            }
+        }
+    }
+
+    Context "Failures" {
+        BeforeEach {
+            InModuleScope DotfilesHelpers {
+                $script:Calls = [System.Collections.ArrayList]::new()
+                Mock Get-Command { [pscustomobject]@{ Name = 'op' } } -ParameterFilter { $Name -eq 'op' }
+                Mock Get-SopsGitBashPath { 'C:\Program Files\Git\bin\bash.exe' }
+                Mock Get-SopsOpConfirmation { $true }
+                Mock Write-Host { }
+            }
+        }
+
+        It "Should not retry a failed step and should still clean up" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                Mock Invoke-SopsOpNative {
+                    if ($FilePath -eq 'mise') {
+                        return [pscustomobject]@{ ExitCode = 0; Output = 'C:\tools\sops.exe' }
+                    }
+                    $envArg = $ArgumentList | Where-Object { $_ -like '--env-file=*' }
+                    [void]$script:Calls.Add(($envArg -replace '^--env-file=', ''))
+                    return [pscustomobject]@{ ExitCode = 1; Output = $null }
+                }
+
+                { Invoke-SopsOp -File 'secret.sops.env' -Variable 'A' -Reference $Ref -RepoRoot $Repo -Force } |
+                    Should -Throw '*failed with exit code 1*Not retrying*'
+
+                $script:Calls.Count | Should -Be 1
+                Test-Path -LiteralPath $script:Calls[0] | Should -BeFalse
+                $env:SOPS_BIN | Should -BeNullOrEmpty
+                $env:SOPS_EDITOR | Should -Be 'previous-editor'
+            }
+        }
+
+        It "Should reject a malformed reference without echoing it" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName } {
+                param($Repo)
+                Mock Invoke-SopsOpNative { [pscustomobject]@{ ExitCode = 0; Output = 'x' } }
+                $bad = 'not-a-reference-secret-text'
+                $caught = $null
+                try { Invoke-SopsOp -File 'secret.sops.env' -Reference $bad -RepoRoot $Repo -Force } catch { $caught = $_ }
+                $caught | Should -Not -BeNullOrEmpty
+                $caught.Exception.Message | Should -Not -Match 'secret-text'
+                Should -Invoke Invoke-SopsOpNative -Times 0 -Exactly
+            }
+        }
+
+        It "Should refuse a file that is not SOPS-encrypted" {
+            Set-Content -LiteralPath (Join-Path $script:repo.FullName 'plain.env') -Value 'A=1'
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                Mock Invoke-SopsOpNative { [pscustomobject]@{ ExitCode = 0; Output = 'x' } }
+                { Invoke-SopsOp -File 'plain.env' -Reference $Ref -RepoRoot $Repo -Force } | Should -Throw '*SOPS-encrypted*'
+                Should -Invoke Invoke-SopsOpNative -Times 0 -Exactly
+            }
+        }
+
+        It "Should require Git Bash when scripts are needed" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                Mock Get-SopsGitBashPath { $null }
+                Mock Invoke-SopsOpNative { [pscustomobject]@{ ExitCode = 0; Output = 'C:\tools\sops.exe' } }
+                { Invoke-SopsOp -Mode Validate -File 'secret.sops.env' -Variable 'A' -Reference $Ref -RepoRoot $Repo -Force } |
+                    Should -Throw '*Git Bash*'
+            }
+        }
+
+        It "Should reject Generate specs outside 16-1024 bytes" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                { Invoke-SopsOp -Mode Generate -File 'secret.sops.env' -Variable 'A=8' -Reference $Ref -RepoRoot $Repo -Force } |
+                    Should -Throw '*NAME=BYTES*'
+            }
+        }
+    }
+
+    Context "Source hygiene" {
+        It "Should contain only ASCII" {
+            $path = Join-Path $script:RepoRoot "home/dot_config/powershell/modules/DotfilesHelpers/Public/SopsSecrets.ps1"
+            (Get-Content -LiteralPath $path -Raw) | Should -Not -Match '[^\x00-\x7F]'
+        }
+    }
+}

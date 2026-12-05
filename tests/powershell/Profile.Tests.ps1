@@ -333,6 +333,12 @@ Describe "DotfilesHelpers Module" {
             'Read-GitHubAppPrivateKeyFile'
             'Test-GitHubAppPrivateKeyBlock'
             'Test-GitHubAppPrivateKeyDer'
+            'Get-JsonCommentMask'
+            'Get-VSCodeUserSettingsPath'
+            'Invoke-SopsOpNative'
+            'Get-SopsGitBashPath'
+            'Get-SopsOpConfirmation'
+            'Invoke-SopsOpStep'
         )
 
         # Discover every top-level function defined across the Public files using
