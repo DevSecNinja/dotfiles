@@ -192,6 +192,44 @@ Describe "Set-VSCodeLocalHistoryExclude Function" -Tag "Unit" {
         Set-VSCodeLocalHistoryExclude -Pattern $script:Patterns -SettingsPath $orphan -CreateIfMissing | Should -BeNullOrEmpty
         Test-Path -LiteralPath $orphan | Should -BeFalse
     }
+
+    It "Should not overwrite a file that appears after the existence check when creating" {
+        # Simulate the race: the file exists although the helper believed it was absent.
+        $path = $script:settingsPath
+        $original = '{ "other": 1 }'
+        $result = & (Get-Module DotfilesHelpers) {
+            param($p, $patterns, $content)
+            Mock Test-Path { $false } -ParameterFilter { $LiteralPath -eq $p -and -not $PathType }
+            Mock Test-Path { $true } -ParameterFilter { $PathType -eq 'Container' }
+            [System.IO.File]::WriteAllText($p, $content)
+            Set-VSCodeLocalHistoryExclude -Pattern $patterns -SettingsPath $p -CreateIfMissing -WarningAction SilentlyContinue
+        } $path $script:Patterns $original
+
+        $result.Status | Should -Be 'Error'
+        [System.IO.File]::ReadAllText($path) | Should -Be $original
+    }
+}
+
+Describe "Test-VSCodeLocalHistoryExcluded Function" -Tag "Unit" {
+    BeforeEach {
+        $script:settingsPath = Join-Path $script:TestDir.FullName "check-$(Get-Random).json"
+    }
+
+    It "Should be true only for an active entry set to true" -ForEach @(
+        @{ Text = '{ "workbench.localHistory.exclude": { "**/secret*.sops.env": true } }'; Expected = $true }
+        @{ Text = '{ "workbench.localHistory.exclude": { "**/secret*.sops.env": false } }'; Expected = $false }
+        @{ Text = "{ // `"workbench.localHistory.exclude`": { `"**/secret*.sops.env`": true }`n}"; Expected = $false }
+        @{ Text = '{ "workbench.localHistory.exclude": { "**/other": true } }'; Expected = $false }
+        @{ Text = '{ not json'; Expected = $false }
+    ) {
+        [System.IO.File]::WriteAllText($script:settingsPath, $Text)
+        $actual = & (Get-Module DotfilesHelpers) { param($p) Test-VSCodeLocalHistoryExcluded -SettingsPath $p -Pattern '**/secret*.sops.env' } $script:settingsPath
+        $actual | Should -Be $Expected
+    }
+
+    It "Should be false for a missing file" {
+        & (Get-Module DotfilesHelpers) { param($p) Test-VSCodeLocalHistoryExcluded -SettingsPath $p -Pattern 'x' } $script:settingsPath | Should -BeFalse
+    }
 }
 
 Describe "VS Code Local History exclude chezmoi script" -Tag "Unit" {

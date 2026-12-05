@@ -43,6 +43,7 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
         $script:savedBin = $env:SOPS_BIN
         $script:savedEditor = $env:SOPS_EDITOR
         $script:savedRefs = @(Get-ChildItem -Path Env: | Where-Object { $_.Value -match '^\s*op://' } | ForEach-Object { , @($_.Name, $_.Value) })
+        $script:savedOther = @{ SOPS_OP_REFERENCE = $env:SOPS_OP_REFERENCE; OTHER_TOKEN = $env:OTHER_TOKEN }
         $env:SOPS_EDITOR = 'previous-editor'
         Remove-Item Env:SOPS_BIN -ErrorAction SilentlyContinue
         foreach ($saved in $script:savedRefs) { Remove-Item -LiteralPath "Env:$($saved[0])" -ErrorAction SilentlyContinue }
@@ -53,8 +54,10 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
         $env:SOPS_EDITOR = $script:savedEditor
         if ($null -eq $script:savedBin) { Remove-Item Env:SOPS_BIN -ErrorAction SilentlyContinue }
         if ($null -eq $script:savedEditor) { Remove-Item Env:SOPS_EDITOR -ErrorAction SilentlyContinue }
-        Remove-Item Env:SOPS_OP_REFERENCE -ErrorAction SilentlyContinue
-        Remove-Item Env:OTHER_TOKEN -ErrorAction SilentlyContinue
+        foreach ($name in $script:savedOther.Keys) {
+            if ($null -eq $script:savedOther[$name]) { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue }
+            else { Set-Item -LiteralPath "Env:$name" -Value $script:savedOther[$name] }
+        }
         foreach ($saved in $script:savedRefs) { Set-Item -LiteralPath "Env:$($saved[0])" -Value $saved[1] }
         Remove-Item -Recurse -Force $script:repo.FullName -ErrorAction SilentlyContinue
     }
@@ -156,6 +159,33 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
                 param($Repo, $Ref)
                 Invoke-SopsOp -File 'secret.sops.env' -Reference $Ref -RepoRoot $Repo -Force
                 Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -match 'Local History' }
+            }
+        }
+
+        It "Should warn per installation and not accept another editor's exclusion as proof" {
+            $stable = Join-Path $script:repo.FullName 'Code\User'
+            $insiders = Join-Path $script:repo.FullName 'Insiders\User'
+            New-Item -ItemType Directory -Path $stable, $insiders -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $stable 'settings.json') -Value ('{ // "workbench.localHistory.exclude": { "**/secret*.sops.env": true }' + "`n}")
+            Set-Content -LiteralPath (Join-Path $insiders 'settings.json') -Value '{ "workbench.localHistory.exclude": { "**/secret*.sops.env": true } }'
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref; Stable = (Join-Path $stable 'settings.json'); Insiders = (Join-Path $insiders 'settings.json') } {
+                param($Repo, $Ref, $Stable, $Insiders)
+                Mock Get-VSCodeUserSettingsPath { @($Stable, $Insiders) }
+                Invoke-SopsOp -File 'secret.sops.env' -Reference $Ref -RepoRoot $Repo -Force
+                Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like "*$Stable*" }
+                Should -Invoke Write-Warning -Times 0 -Exactly -ParameterFilter { $Message -like "*$Insiders*" }
+            }
+        }
+
+        It "Should not warn when every installation has the exclusion enabled" {
+            $stable = Join-Path $script:repo.FullName 'Code\User'
+            New-Item -ItemType Directory -Path $stable -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $stable 'settings.json') -Value '{ "workbench.localHistory.exclude": { "**/secret*.sops.env": true } }'
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref; Stable = (Join-Path $stable 'settings.json') } {
+                param($Repo, $Ref, $Stable)
+                Mock Get-VSCodeUserSettingsPath { @($Stable) }
+                Invoke-SopsOp -File 'secret.sops.env' -Reference $Ref -RepoRoot $Repo -Force
+                Should -Invoke Write-Warning -Times 0 -Exactly
             }
         }
 

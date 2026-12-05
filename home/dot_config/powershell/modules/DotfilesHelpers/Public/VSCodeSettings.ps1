@@ -154,6 +154,45 @@ function Get-VSCodeUserSettingsPath {
     )
 }
 
+function Test-VSCodeLocalHistoryExcluded {
+    <#
+    .SYNOPSIS
+    Returns $true when a settings.json enables a Local History exclude pattern.
+
+    .DESCRIPTION
+    Reads the active (non-comment) workbench.localHistory.exclude object and
+    requires the pattern to be present with the value true. A missing file, a
+    parse error, a commented-out entry or an entry set to false all return $false.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$SettingsPath,
+
+        [Parameter(Mandatory)]
+        [string]$Pattern
+    )
+
+    if (-not (Test-Path -LiteralPath $SettingsPath -PathType Leaf)) {
+        return $false
+    }
+
+    try {
+        $raw = [System.IO.File]::ReadAllText($SettingsPath, (New-Object System.Text.UTF8Encoding($false)))
+        $parsed = (Remove-JsonComment -Text $raw) | ConvertFrom-Json -ErrorAction Stop
+        $prop = $parsed.PSObject.Properties['workbench.localHistory.exclude']
+        if (-not $prop -or $prop.Value -isnot [pscustomobject]) {
+            return $false
+        }
+        $entry = $prop.Value.PSObject.Properties | Where-Object { $_.Name -ceq $Pattern } | Select-Object -First 1
+        return ($null -ne $entry -and $entry.Value -is [bool] -and $entry.Value -eq $true)
+    }
+    catch {
+        return $false
+    }
+}
+
 function Set-VSCodeLocalHistoryExclude {
     <#
     .SYNOPSIS
@@ -288,7 +327,22 @@ function Set-VSCodeLocalHistoryExclude {
                     $backup = "$path.$(Get-Date -Format 'yyyyMMddHHmmss').bak"
                     Copy-Item -LiteralPath $path -Destination $backup -ErrorAction Stop
                 }
-                [System.IO.File]::WriteAllText($path, $updated, (New-Object System.Text.UTF8Encoding($false)))
+                $utf8 = New-Object System.Text.UTF8Encoding($false)
+                if ($createNew) {
+                    # CreateNew fails if another process created the file since the
+                    # existence check, so a file we never read is never overwritten.
+                    $stream = [System.IO.File]::Open($path, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write)
+                    try {
+                        $bytes = $utf8.GetBytes($updated)
+                        $stream.Write($bytes, 0, $bytes.Length)
+                    }
+                    finally {
+                        $stream.Dispose()
+                    }
+                }
+                else {
+                    [System.IO.File]::WriteAllText($path, $updated, $utf8)
+                }
                 Write-Host "[OK] Added $($missing.Count) pattern(s) to $key at: $path" -ForegroundColor Green
                 $results += [pscustomobject]@{ Path = $path; Changed = $true; Status = 'Updated'; Added = $missing }
             }

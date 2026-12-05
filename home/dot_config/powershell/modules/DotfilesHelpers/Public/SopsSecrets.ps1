@@ -341,11 +341,13 @@ function Invoke-SopsOp {
         'Edit' {
             Write-Host "  - $File opens in VS Code via sops as a PLAINTEXT temp file under %TEMP%; close the editor to re-encrypt it."
             Write-Host "  - Changed file: $File (re-encrypted in place)."
-            $protected = @(Get-VSCodeUserSettingsPath | Where-Object {
-                    (Test-Path -LiteralPath $_) -and ([System.IO.File]::ReadAllText($_) -match 'secret\*\.sops\.env')
-                })
-            if ($protected.Count -eq 0) {
-                Write-Warning 'VS Code Local History is not excluded for secret*.sops.env, so the plaintext editor file may be kept in %APPDATA%\Code\User\History. Run chezmoi apply to add the exclusion.'
+            # Each installation is checked on its own: another editor's exclusion
+            # says nothing about the one `code` launches.
+            $installs = @(Get-VSCodeUserSettingsPath | Where-Object { Test-Path -LiteralPath (Split-Path -Parent $_) -PathType Container })
+            $unprotected = if ($installs.Count -eq 0) { @('(no VS Code user settings found)') }
+            else { @($installs | Where-Object { -not (Test-VSCodeLocalHistoryExcluded -SettingsPath $_ -Pattern '**/secret*.sops.env') }) }
+            foreach ($location in $unprotected) {
+                Write-Warning "VS Code Local History is not excluded for secret*.sops.env in $location, so the plaintext editor file may be kept in %APPDATA%\Code\User\History. To add the exclusion, run: pwsh -NoProfile -File `"`$(chezmoi source-path)\.chezmoiscripts\windows\run_onchange_50-set-vscode-local-history-exclude.ps1`" (see docs/sops-secrets.md)."
             }
         }
         'Generate' {

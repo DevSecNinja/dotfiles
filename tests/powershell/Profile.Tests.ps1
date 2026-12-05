@@ -335,6 +335,7 @@ Describe "DotfilesHelpers Module" {
             'Test-GitHubAppPrivateKeyDer'
             'Get-JsonCommentMask'
             'Find-JsonTopLevelObjectStart'
+            'Test-VSCodeLocalHistoryExcluded'
             'Get-VSCodeUserSettingsPath'
             'Invoke-SopsOpNative'
             'Get-SopsGitBashPath'
