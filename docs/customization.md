@@ -184,8 +184,9 @@ Get-Command python | Select-Object CommandType, Source
 python --version
 ```
 
-**Revert:** exclude `.chezmoiscripts/windows/run_always_disable-store-python-aliases.ps1`
-in your chezmoi ignore file, or remove the script from your managed source.
+**Revert:** add `.chezmoiscripts/windows/always_disable-store-python-aliases.ps1`
+(the script's target name, without `run_`) to your `.chezmoiignore`, or remove
+the script from your managed source.
 Open Settings > Apps > Advanced app settings > App execution aliases
 (Windows 10: Apps > App execution aliases). Toggle only the **App Installer**
 `python.exe` and `python3.exe` entries Off, then On, to recreate them even if
