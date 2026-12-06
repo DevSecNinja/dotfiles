@@ -19,6 +19,10 @@ function Get-SopsE2ETools {
     function Find-E2ETool {
         param([string]$Name, [string]$MiseTool)
 
+        # CI exports the resolved paths (SOPS_E2E_SOPS, SOPS_E2E_AGE_KEYGEN) after mise installs the tools.
+        $override = [Environment]::GetEnvironmentVariable('SOPS_E2E_' + ($Name -replace '-', '_').ToUpperInvariant())
+        if ($override -and (Test-Path -LiteralPath $override)) { return $override }
+
         if (Get-Command mise -ErrorAction SilentlyContinue) {
             Push-Location $RepoRoot
             try {
