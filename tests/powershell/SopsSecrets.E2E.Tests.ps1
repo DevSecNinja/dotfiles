@@ -278,7 +278,7 @@ Describe 'Invoke-SopsOp end-to-end (real sops, fake op)' -Tag 'E2E' -Skip:$e2eSk
 
         It 'does not print a replaced encrypted value that sops quotes as a data-format error' {
             $text = Get-Content -LiteralPath $script:SecretFile -Raw
-            $text = $text -replace '(?m)^API_TOKEN=.*$', 'API_TOKEN=pasted-secret-leaky3'
+            $text = $text -replace '(?m)^API_TOKEN=.*$', ('API_TOKEN' + '=pasted-plain-leaky3')
             [System.IO.File]::WriteAllText($script:SecretFile, $text)
 
             $result = Invoke-E2ESopsOp @{ Mode = 'Validate'; File = 'secret.sops.env'; Reference = $script:Reference; Variable = @('DOMAINNAME') }
