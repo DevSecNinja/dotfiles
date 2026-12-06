@@ -558,8 +558,29 @@ jobs:
           Install-Module -Name Pester -Force -SkipPublisherCheck -MinimumVersion 5.0.0
           Import-Module Pester -PassThru
 
+      - name: Install mise (sops and age for the SOPS E2E tests)
+        uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install: false
+
+      - name: Install sops and age
+        shell: pwsh
+        run: |
+          mise trust
+          mise install sops age
+          foreach ($pair in @(@('sops', 'SOPS_E2E_SOPS'), @('age-keygen', 'SOPS_E2E_AGE_KEYGEN'))) {
+            $path = (mise which $pair[0]).Trim()
+            if (-not $path -or -not (Test-Path -LiteralPath $path)) {
+              throw "mise which $($pair[0]) did not return an installed binary."
+            }
+            "$($pair[1])=$path" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+
       - name: Run Pester Tests
         shell: pwsh
+        env:
+          SOPS_E2E_REQUIRED: "1"
         run: |
           .\tests\powershell\Invoke-PesterTests.ps1 -CI -CodeCoverage
 

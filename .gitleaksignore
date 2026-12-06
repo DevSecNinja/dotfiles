@@ -1,0 +1,2 @@
+# Fake test fixture value in commit d13d69a (replaced in the follow-up commit).
+d13d69a9338508d3bd588575ef85092fce5b2243:tests/powershell/SopsSecrets.E2E.Tests.ps1:generic-api-key:281

@@ -53,6 +53,21 @@
 {{-   $privateDomain = promptString "private domain" $privateDomain -}}
 {{- end -}}
 
+{{- /* Optional per-machine 1Password reference (op://<vault>/<item>/<field>)   */ -}}
+{{- /* of the SOPS Age key, used by Invoke-SopsOp (see docs/sops-secrets.md).   */ -}}
+{{- /* The reference is not a secret, but the repo is public, so it is only     */ -}}
+{{- /* ever stored in the local chezmoi config. Empty (the default) disables    */ -}}
+{{- /* it: nothing is exported. Leaving it empty at the prompt is fine; to be   */ -}}
+{{- /* asked again later run `chezmoi init --prompt`. Never prompted when       */ -}}
+{{- /* non-interactive, where an existing value is simply reused.               */ -}}
+{{- $sopsOpReference := "" -}}
+{{- if $interactive -}}
+{{-   $sopsOpReference = promptStringOnce . "sopsOpReference" "1Password op:// reference of the SOPS Age key (optional, empty to skip)" "" -}}
+{{- else if hasKey . "sopsOpReference" -}}
+{{-   $sopsOpReference = .sopsOpReference -}}
+{{- end -}}
+{{- $sopsOpReference = $sopsOpReference | toString | trim -}}
+
 {{- /* Whether to wire SSH/Git for a YubiKey instead of the 1Password agent. */ -}}
 {{- /* Default false keeps the existing 1Password-based flow during the    */ -}}
 {{- /* migration to Apple Passwords + Bitwarden. Flip to true once your    */ -}}
@@ -342,6 +357,7 @@ data:
   opSshSignProgram: {{ $opSshSignProgram | quote }}
   opSshVault: {{ $opSshVault | quote }}
   privateDomain: {{ $privateDomain | quote }}
+  sopsOpReference: {{ $sopsOpReference | quote }}
   useYubiKey: {{ $useYubiKey }}
   username: {{ $username | quote }}
   wsl: {{ $wsl }}

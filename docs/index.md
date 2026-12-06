@@ -46,6 +46,8 @@ understand how everything fits together.
     environment variables exposed to shells.
 - [Development Tools](development-tools.md) &mdash; Task, mise, and
     lefthook workflows.
+- [SOPS Secrets (Windows)](sops-secrets.md) &mdash; Edit SOPS files with an
+    Age key from 1Password.
 - [Contributing](contributing.md) &mdash; Make changes and validate them.
 
 ## 📄 License

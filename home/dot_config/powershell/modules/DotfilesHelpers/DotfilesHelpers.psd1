@@ -83,6 +83,9 @@
         'Set-GitHubRepoConfig'
         'Get-GitHubAppCredential'
         'Get-CloudflareCredential'
+
+        # SOPS secrets via 1Password
+        'Invoke-SopsOp'
     )
 
     # No cmdlets, variables, or aliases exported from this module
