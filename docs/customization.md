@@ -300,6 +300,56 @@ package-manager hosts so they inherit the new user variables. Command-line
 options can still override them; for uv, pip and npm, configuration files
 cannot override these variables.
 
+Chezmoi runs a warning-only quick health check during Windows applies, at most
+once per day. It compares user and current-process environment values, records
+bounded snapshots of the four Dev Drive caches and their former C: locations,
+and reports old-cache files that changed between complete scans. Its state is
+stored in `%LOCALAPPDATA%\dotfiles\package-cache-health.json`, outside the
+managed dotfiles. The first scan establishes a baseline, so it cannot identify
+earlier growth. Partial scans report recent writes they observed, but report
+activity as unknown when they find no recent writes; they never infer inactivity
+from an incomplete snapshot.
+
+The full on-demand check queries each installed manager from the current
+directory, so project-local settings are included, and runs a bounded
+functional probe when its effective cache matches the Dev Drive target. Use
+`-Quick` to skip manager commands and registry probes while still refreshing
+the bounded activity baseline. Quick mode uses a two-second overall snapshot
+budget and a 2,000-entry cap per cache; the full check defaults to a 10-second
+snapshot budget and a 20,000-entry cap. Pass `-BudgetMilliseconds` or
+`-EntryLimit` to tune either mode. Full probes are separately bounded and can
+take longer while contacting package registries.
+
+```powershell
+Test-DevDrivePackageCache | Format-List
+Test-DevDrivePackageCache -Quick
+```
+
+Full probes contact the package managers' configured registries, restore one
+pinned NuGet package, fetch one npm version record, and download one pinned
+Python wheel with pip and uv. They do not install packages into a project or
+run downloaded package code. Probe downloads may populate the normal caches;
+temporary workspaces are removed afterward. A probe that times out, cannot
+reach its registry, or lacks cache evidence is reported as unverified/failed.
+
+Activity is based on cache-file write timestamps and changes observed between
+complete scans; Windows last-access timestamps are not reliable enough to use.
+Read-only use cannot be inferred. Caches with no observed writes for 30 days
+are marked as cleanup candidates, never removed automatically. Recent timestamps
+in the old C: directories are reported separately from changes since the last
+scan, because retained files can predate the check.
+Probe-window file changes are reported only when both bounded snapshots are
+complete. Otherwise their location is unknown; complete before/after changes
+may include writes from other processes running concurrently with the probe.
+
+Set the user environment variable `DOTFILES_PACKAGE_CACHE_CHECK_INTERVAL_HOURS`
+to adjust the apply-time interval (default `24`). Set it to `0` to disable the
+apply-time check; the on-demand command remains available. For example:
+
+```powershell
+[Environment]::SetEnvironmentVariable('DOTFILES_PACKAGE_CACHE_CHECK_INTERVAL_HOURS', '72', 'User')
+```
+
 To preserve cached downloads and reclaim space, close builds and package managers,
 then run `Set-DevDrivePackageCache -Migrate` in PowerShell. Each default cache
 requires typing `MOVE` before robocopy moves files and removes copied originals.
