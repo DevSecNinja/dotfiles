@@ -292,10 +292,11 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
                 $out | Should -Contain 'next line'
 
                 $state = @{ Hiding = $false }
-                $out = @('Input string LEAKA', 'LEAKB', 'level=error msg="Press enter to return to the editor"') |
+                $out = @('Input string LEAKA', 'level=error LEAKB', 'time=now LEAKC', 'Press enter to return to the editor, or Ctrl+C to exit. LEAKD', "LEAKE does not match sops' data format", 'after') |
                     ForEach-Object { ConvertTo-SopsRedactedLine -Line $_ -State $state }
                 ($out -join "`n") | Should -Not -Match 'LEAK'
                 ($out -join "`n") | Should -Match 'Press enter'
+                $out | Should -Contain 'after'
             }
         }
 

@@ -114,9 +114,12 @@ function ConvertTo-SopsRedactedLine {
             $State.Hiding = $false
             return "<hidden> does not match sops' data format"
         }
-        # A new log record means the quoted value is over; never swallow the prompts.
-        if ($Line -notmatch '^\s*(level=|time=)') { return }
-        $State.Hiding = $false
+        # Never reset on log-like lines: a pasted value can imitate them. Editor
+        # prompts are re-emitted as fixed text so Edit mode stays usable.
+        if ($Line -match 'Press enter to return to the editor') {
+            return 'Press enter to return to the editor, or Ctrl+C to exit.'
+        }
+        return
     }
 
     if ($Line -match '(?i)Input string ' -and $Line -notmatch "does not match sops' data format") {
