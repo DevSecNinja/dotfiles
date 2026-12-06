@@ -192,16 +192,28 @@ function Get-PackageCacheSnapshot {
 }
 
 function Get-PackageCacheSnapshotChange {
-    param([object]$Before, [hashtable]$After)
+    param([object]$Before, [hashtable]$After, [switch]$IgnoreNewFiles)
     $changed = [Collections.Generic.List[string]]::new()
+    $latestWriteUtc = $null
     foreach ($file in $After.GetEnumerator()) {
         $previous = Get-PackageCacheFileEntry -Files $Before -Path $file.Key
-        if (-not $previous -or $previous.Length -ne $file.Value.Length -or
-            $previous.LastWriteUtc -ne $file.Value.LastWriteUtc) {
-            $changed.Add($file.Key)
+        if (-not $previous) {
+            if ($IgnoreNewFiles) { continue }
+        }
+        elseif ($previous.Length -eq $file.Value.Length -and
+            $previous.LastWriteUtc -eq $file.Value.LastWriteUtc) { continue }
+
+        $changed.Add($file.Key)
+        $writeUtc = ConvertTo-PackageCacheUtcDateTime $file.Value.LastWriteUtc
+        if ($null -eq $latestWriteUtc -or $writeUtc -gt $latestWriteUtc) {
+            $latestWriteUtc = $writeUtc
         }
     }
-    [pscustomobject]@{ Count = $changed.Count; Paths = @($changed | Select-Object -First 5) }
+    [pscustomobject]@{
+        Count = $changed.Count
+        Paths = @($changed | Select-Object -First 5)
+        LatestWriteUtc = if ($latestWriteUtc) { $latestWriteUtc.ToString('o') } else { $null }
+    }
 }
 
 function Get-PackageCacheSnapshotAfterProbe {
@@ -218,18 +230,35 @@ function Get-PackageCacheSnapshotAfterProbe {
     $entry = Get-PackageCacheStateEntry -State $State -Key $Key
     $hasPartialSnapshot = $entry -and $null -ne $entry.PartialFiles
     $beforeFiles = if ($hasPartialSnapshot) { $entry.PartialFiles } elseif ($entry) { $entry.Files } else { $null }
-    $comparable = $snapshot.Complete -and $entry -and -not $hasPartialSnapshot
+    $hasCompleteBaseline = $entry -and $entry.CompleteBaseline -eq $true
+    $comparable = $snapshot.Complete -and $hasCompleteBaseline -and -not $hasPartialSnapshot
     $changes = if ($comparable) {
         Get-PackageCacheSnapshotChange -Before $beforeFiles -After $snapshot.Files
     }
-    else { [pscustomobject]@{ Count = $null; Paths = @() } }
+    else { [pscustomobject]@{ Count = $null; Paths = @(); LatestWriteUtc = $null } }
     [pscustomobject]@{
         Complete = $snapshot.Complete
         Comparable = [bool]$comparable
         ChangedCount = $changes.Count
         ChangedPaths = $changes.Paths
+        ChangedAtUtc = $changes.LatestWriteUtc
         Files = $snapshot.Files
     }
+}
+
+function Get-PackageCacheProbeActivityUtc {
+    param([object]$Entry, [object]$Snapshot)
+    $probeActivityUtc = $Entry.ProbeLastActivityUtc
+    if ($Snapshot.ChangedCount -le 0 -or -not $Snapshot.ChangedAtUtc) { return $probeActivityUtc }
+    $writeUtc = ConvertTo-PackageCacheUtcDateTime $Snapshot.ChangedAtUtc
+    $previousUtc = if ($Entry.ProbeLastActivityUtc) {
+        ConvertTo-PackageCacheUtcDateTime $Entry.ProbeLastActivityUtc
+    }
+    else { $null }
+    if ($null -eq $previousUtc -or $writeUtc -gt $previousUtc) {
+        return $writeUtc.ToString('o')
+    }
+    $probeActivityUtc
 }
 
 function Get-PackageCacheObservation {
@@ -247,37 +276,27 @@ function Get-PackageCacheObservation {
     $snapshot = Get-PackageCacheSnapshot -Path $Path -Stopwatch $Stopwatch `
         -BudgetMilliseconds $BudgetMilliseconds -EntryLimit $EntryLimit
     $previousEntry = Get-PackageCacheStateEntry -State $State -Key $Key
-    $changedPaths = [Collections.Generic.List[string]]::new()
-    $changedCount = 0
-    $recentWriteCount = 0
-    $latestWrite = $null
-    $latestChangedWrite = $null
-
-    $previousFiles = if ($previousEntry -and $snapshot.Complete) {
-        $previousEntry.Files
-    }
-    elseif ($previousEntry -and $previousEntry.PartialFiles) {
+    $hasCompleteBaseline = $previousEntry -and $previousEntry.CompleteBaseline -eq $true
+    $previousFiles = if ($hasCompleteBaseline) { $previousEntry.Files }
+    elseif ($previousEntry -and $null -ne $previousEntry.PartialFiles) {
         $previousEntry.PartialFiles
     }
-    elseif ($previousEntry) {
-        $previousEntry.Files
-    }
+    elseif ($previousEntry) { $previousEntry.Files }
     else { $null }
+    $changes = if ($previousEntry -and $hasCompleteBaseline) {
+        Get-PackageCacheSnapshotChange -Before $previousFiles -After $snapshot.Files
+    }
+    elseif ($previousEntry -and -not $snapshot.Complete) {
+        Get-PackageCacheSnapshotChange -Before $previousFiles -After $snapshot.Files -IgnoreNewFiles
+    }
+    else { [pscustomobject]@{ Count = $null; Paths = @(); LatestWriteUtc = $null } }
+    $recentWriteCount = 0
+    $latestWrite = $null
 
     foreach ($file in $snapshot.Files.GetEnumerator()) {
         $writeTime = ConvertTo-PackageCacheUtcDateTime $file.Value.LastWriteUtc
         if ($null -eq $latestWrite -or $writeTime -gt $latestWrite) { $latestWrite = $writeTime }
         if ($writeTime -ge $NowUtc.AddDays(-$InactiveDays)) { $recentWriteCount++ }
-        $oldFile = Get-PackageCacheFileEntry -Files $previousFiles -Path $file.Key
-        if (-not $oldFile -or
-            $oldFile.Length -ne $file.Value.Length -or
-            $oldFile.LastWriteUtc -ne $file.Value.LastWriteUtc) {
-            $changedCount++
-            if ($changedPaths.Count -lt 5) { $changedPaths.Add($file.Key) }
-            if ($null -eq $latestChangedWrite -or $writeTime -gt $latestChangedWrite) {
-                $latestChangedWrite = $writeTime
-            }
-        }
     }
 
     $firstObservedUtc = if ($previousEntry -and $previousEntry.FirstObservedUtc) {
@@ -287,8 +306,13 @@ function Get-PackageCacheObservation {
     $lastActivityUtc = if ($previousEntry -and $previousEntry.LastActivityUtc) {
         ConvertTo-PackageCacheUtcDateTime $previousEntry.LastActivityUtc
     }
-    else { $latestWrite }
-    if ($previousEntry -and $latestChangedWrite -and
+    elseif (-not $previousEntry) { $latestWrite }
+    else { $null }
+    if ($changes.Count -gt 0 -and $changes.LatestWriteUtc) {
+        $latestChangedWrite = ConvertTo-PackageCacheUtcDateTime $changes.LatestWriteUtc
+    }
+    else { $latestChangedWrite = $null }
+    if ($latestChangedWrite -and
         ($null -eq $lastActivityUtc -or $latestChangedWrite -gt $lastActivityUtc)) {
         $lastActivityUtc = $latestChangedWrite
     }
@@ -302,15 +326,18 @@ function Get-PackageCacheObservation {
     else { $noActivitySinceUtc -lt $NowUtc.AddDays(-$InactiveDays) }
     $growth = if (-not $snapshot.Complete) { 'Incomplete' }
     elseif (-not $previousEntry) { 'FirstObservation' }
-    elseif ($changedPaths.Count -gt 0) { 'ChangedSinceLastCheck' }
+    elseif (-not $hasCompleteBaseline) { 'BaselineEstablished' }
+    elseif ($changes.Count -gt 0) { 'ChangedSinceLastCheck' }
     else { 'NoChangeObserved' }
 
     $State.Caches[$Key] = [pscustomobject]@{
         Path = $Path
+        CompleteBaseline = [bool]($snapshot.Complete -or $hasCompleteBaseline)
         Files = if ($snapshot.Complete) { $snapshot.Files } elseif ($previousEntry) { $previousEntry.Files } else { @{} }
         PartialFiles = if ($snapshot.Complete) { $null } else { $snapshot.Files }
         FirstObservedUtc = $firstObservedUtc.ToString('o')
         LastActivityUtc = if ($lastActivityUtc) { $lastActivityUtc.ToString('o') } else { $null }
+        ProbeLastActivityUtc = if ($previousEntry) { $previousEntry.ProbeLastActivityUtc } else { $null }
         NoActivitySinceUtc = if ($noActivitySinceUtc) { $noActivitySinceUtc.ToString('o') } else { $null }
     }
 
@@ -320,13 +347,14 @@ function Get-PackageCacheObservation {
         Complete = $snapshot.Complete
         EntryCount = $snapshot.EntryCount
         Errors = $snapshot.Errors
-        HasBaseline = [bool]$previousEntry
-        ChangedCount = if ($snapshot.Complete) { $changedCount } else { $null }
-        ObservedChangedCount = $changedCount
-        ChangedPaths = @($changedPaths)
+        HasBaseline = [bool]$hasCompleteBaseline
+        ChangedCount = if ($snapshot.Complete -and $hasCompleteBaseline) { $changes.Count } else { $null }
+        ObservedChangedCount = $changes.Count
+        ChangedPaths = @($changes.Paths)
         Growth = $growth
         RecentWriteCount = $recentWriteCount
         LastActivityUtc = if ($lastActivityUtc) { $lastActivityUtc.ToString('o') } else { $null }
+        ProbeLastActivityUtc = if ($previousEntry) { $previousEntry.ProbeLastActivityUtc } else { $null }
         Inactive = $inactive
     }
 }
@@ -355,6 +383,34 @@ function ConvertTo-PackageCacheCommandLineArgument {
     if ($slashes -gt 0) { [void]$builder.Append(('\' * (2 * $slashes))) }
     [void]$builder.Append('"')
     $builder.ToString()
+}
+
+function Invoke-PackageCacheProcessTreeTermination {
+    param([Diagnostics.Process]$Process)
+
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+        $taskkillPath = Join-Path $env:SystemRoot 'System32\taskkill.exe'
+        if (-not [IO.File]::Exists($taskkillPath)) {
+            throw "Could not find taskkill.exe to stop process tree $($Process.Id)."
+        }
+        try {
+            $taskkillOutput = @(& $taskkillPath /PID $Process.Id /T /F 2>&1)
+            $taskkillExitCode = $LASTEXITCODE
+        }
+        catch {
+            throw "Could not stop process tree $($Process.Id): $($_.Exception.Message)"
+        }
+        if ($taskkillExitCode -ne 0) {
+            throw "Could not stop process tree $($Process.Id) (taskkill exit $taskkillExitCode): $($taskkillOutput -join ' ')"
+        }
+    }
+    elseif (-not $Process.HasExited) {
+        $Process.Kill()
+    }
+
+    if (-not $Process.WaitForExit(5000)) {
+        throw "Timed-out process tree $($Process.Id) did not exit after termination."
+    }
 }
 
 function Invoke-PackageCacheProcess {
@@ -391,7 +447,10 @@ function Invoke-PackageCacheProcess {
         $outputTask = $process.StandardOutput.ReadToEndAsync()
         $errorTask = $process.StandardError.ReadToEndAsync()
         if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
-            $process.Kill()
+            try { Invoke-PackageCacheProcessTreeTermination -Process $process }
+            catch {
+                throw "Process timed out after $TimeoutSeconds seconds, and its process tree could not be stopped. $($_.Exception.Message)"
+            }
             return [pscustomobject]@{ ExitCode = -1; TimedOut = $true; Output = ''; Error = "Timed out after $TimeoutSeconds seconds." }
         }
         $process.WaitForExit()
@@ -479,12 +538,19 @@ function Invoke-PackageCacheFunctionalProbe {
     param(
         [string]$Manager,
         [string]$Executable,
-        [string]$TargetPath
+        [string]$TargetPath,
+        [string]$WorkingDirectory = (Get-Location).Path
     )
 
-    $temporaryDirectory = Join-Path ([IO.Path]::GetTempPath()) "dotfiles-cache-check-$([guid]::NewGuid().ToString('N'))"
-    [void][IO.Directory]::CreateDirectory($temporaryDirectory)
+    $temporaryDirectory = Join-Path $WorkingDirectory "dotfiles-cache-check-$([guid]::NewGuid().ToString('N'))"
     try {
+        try { [void][IO.Directory]::CreateDirectory($temporaryDirectory) }
+        catch {
+            return [pscustomobject]@{
+                Status = 'Failed'
+                Detail = "Could not create temporary probe workspace under '$WorkingDirectory': $($_.Exception.Message)"
+            }
+        }
         switch ($Manager) {
             'NuGet' {
                 $project = Join-Path $temporaryDirectory 'CacheProbe.csproj'
@@ -511,7 +577,7 @@ function Invoke-PackageCacheFunctionalProbe {
             }
         }
         $result = Invoke-PackageCacheProcess -FilePath $Executable -Arguments $arguments `
-            -WorkingDirectory $temporaryDirectory -TimeoutSeconds 30
+            -WorkingDirectory $WorkingDirectory -TimeoutSeconds 30
         $cacheEvidence = Get-PackageCacheProbeEvidence -Manager $Manager -TargetPath $TargetPath
         [pscustomobject]@{
             Status = if ($result.TimedOut) { 'TimedOut' }
@@ -612,6 +678,7 @@ function Test-DevDrivePackageCache {
             -EntryLimit $EntryLimit -NowUtc $now -InactiveDays $InactiveDays
     }
 
+    $workingDirectory = (Get-Location).Path
     $results = foreach ($cache in $caches) {
         $driveObservation = $observations["$($cache.Manager):D"]
         $oldObservation = $observations["$($cache.Manager):C"]
@@ -624,6 +691,8 @@ function Test-DevDrivePackageCache {
         $probeStatus = 'NotRun'
         $probeDCacheWrites = $null
         $probeOldCacheWrites = $null
+        $probeDriveLastActivityUtc = $driveObservation.ProbeLastActivityUtc
+        $probeOldLastActivityUtc = $oldObservation.ProbeLastActivityUtc
         $messages = [Collections.Generic.List[string]]::new()
 
         if (-not $userMatches) { $messages.Add("User $($cache.Variable) is '$userValue', expected '$($cache.TargetPath)'.") }
@@ -658,7 +727,7 @@ function Test-DevDrivePackageCache {
             }
             else {
                 $effective = Get-PackageCacheEffectivePath -Manager $cache.Manager `
-                    -Executable $manager.Source -WorkingDirectory (Get-Location).Path
+                    -Executable $manager.Source -WorkingDirectory $workingDirectory
                 $effectiveStatus = $effective.Status
                 $effectivePath = $effective.Path
                 if ($effective.Status -ne 'Queried') {
@@ -671,7 +740,8 @@ function Test-DevDrivePackageCache {
                 }
                 else {
                     $probe = Invoke-PackageCacheFunctionalProbe -Manager $cache.Manager `
-                        -Executable $manager.Source -TargetPath $cache.TargetPath
+                        -Executable $manager.Source -TargetPath $cache.TargetPath `
+                        -WorkingDirectory $workingDirectory
                     $probeStatus = $probe.Status
                     $probePathBudget = [int][Math]::Max(50, [Math]::Floor($BudgetMilliseconds / 2))
                     $probeDriveTimer = [Diagnostics.Stopwatch]::StartNew()
@@ -687,16 +757,24 @@ function Test-DevDrivePackageCache {
                         if ($probeDriveChanges.Complete) {
                             $driveState.Files = $probeDriveChanges.Files
                             $driveState.PartialFiles = $null
+                            $driveState.CompleteBaseline = $true
                         }
                         else { $driveState.PartialFiles = $probeDriveChanges.Files }
+                        $driveState.ProbeLastActivityUtc = Get-PackageCacheProbeActivityUtc `
+                            -Entry $driveState -Snapshot $probeDriveChanges
+                        $probeDriveLastActivityUtc = $driveState.ProbeLastActivityUtc
                     }
                     if ($state.Caches.ContainsKey("$($cache.Manager):C")) {
                         $oldState = $state.Caches["$($cache.Manager):C"]
                         if ($probeOldChanges.Complete) {
                             $oldState.Files = $probeOldChanges.Files
                             $oldState.PartialFiles = $null
+                            $oldState.CompleteBaseline = $true
                         }
                         else { $oldState.PartialFiles = $probeOldChanges.Files }
+                        $oldState.ProbeLastActivityUtc = Get-PackageCacheProbeActivityUtc `
+                            -Entry $oldState -Snapshot $probeOldChanges
+                        $probeOldLastActivityUtc = $oldState.ProbeLastActivityUtc
                     }
                     $probeDCacheWrites = $probeDriveChanges.ChangedCount
                     $probeOldCacheWrites = $probeOldChanges.ChangedCount
@@ -722,6 +800,8 @@ function Test-DevDrivePackageCache {
             }
         }
 
+        $probeDriveActivityRecent = $probeDriveLastActivityUtc -and
+            (ConvertTo-PackageCacheUtcDateTime $probeDriveLastActivityUtc) -ge $now.AddDays(-$InactiveDays)
         [pscustomobject]@{
             Manager = $cache.Manager
             TargetPath = $cache.TargetPath
@@ -735,12 +815,15 @@ function Test-DevDrivePackageCache {
             ProbeDCacheWrites = $probeDCacheWrites
             ProbeOldCacheWrites = $probeOldCacheWrites
             DriveLastActivityUtc = $driveObservation.LastActivityUtc
+            DriveProbeLastActivityUtc = $probeDriveLastActivityUtc
             DriveActivityStatus = if ($driveObservation.RecentWriteCount -gt 0 -and -not $driveObservation.Complete) {
                 'RecentWritesObservedIncompleteScan'
             }
             elseif (-not $driveObservation.Complete) { 'UnknownIncompleteScan' }
+            elseif ($driveObservation.Inactive -eq $true -and $probeDriveActivityRecent) { 'InactiveProbeWritesObserved' }
             elseif ($driveObservation.Inactive -eq $true) { 'Inactive' }
             elseif ($driveObservation.LastActivityUtc) { 'ActiveByWriteTimestamp' }
+            elseif ($probeDriveActivityRecent) { 'ProbeWritesObserved' }
             else { 'NoWritesObserved' }
             OldCachePath = $cache.DefaultPath
             OldCacheStatus = $oldObservation.Growth
@@ -749,6 +832,7 @@ function Test-DevDrivePackageCache {
             OldCacheChangedPaths = $oldObservation.ChangedPaths
             OldCacheRecentWriteFiles = $oldObservation.RecentWriteCount
             OldCacheLastActivityUtc = $oldObservation.LastActivityUtc
+            OldCacheProbeLastActivityUtc = $probeOldLastActivityUtc
             ScanErrors = @($driveObservation.Errors + $oldObservation.Errors)
             ScanStatus = if ($driveObservation.Complete -and $oldObservation.Complete) { 'Complete' } else { 'Incomplete' }
             Messages = @($messages)

@@ -305,10 +305,12 @@ once per day. It compares user and current-process environment values, records
 bounded snapshots of the four Dev Drive caches and their former C: locations,
 and reports old-cache files that changed between complete scans. Its state is
 stored in `%LOCALAPPDATA%\dotfiles\package-cache-health.json`, outside the
-managed dotfiles. The first scan establishes a baseline, so it cannot identify
-earlier growth. Partial scans report recent writes they observed, but report
-activity as unknown when they find no recent writes; they never infer inactivity
-from an incomplete snapshot.
+managed dotfiles. A complete scan establishes the comparison baseline; an
+incomplete first scan is not treated as one, so the next complete scan only
+establishes it and cannot report the already-present files as new growth.
+Partial scans report recent writes they observed, but report activity as unknown
+when they find no recent writes; they never infer inactivity from an incomplete
+snapshot.
 
 The full on-demand check queries each installed manager from the current
 directory, so project-local settings are included, and runs a bounded
@@ -327,10 +329,17 @@ Test-DevDrivePackageCache -Quick
 
 Full probes contact the package managers' configured registries, restore one
 pinned NuGet package, fetch one npm version record, and download one pinned
-Python wheel with pip and uv. They do not install packages into a project or
-run downloaded package code. Probe downloads may populate the normal caches;
-temporary workspaces are removed afterward. A probe that times out, cannot
-reach its registry, or lacks cache evidence is reported as unverified/failed.
+Python wheel with pip and uv. They run from the caller's current directory, with
+temporary project/output files in a child workspace there, so project-local
+manager configuration remains in scope. They do not install packages into the
+project or run downloaded package code. Probe downloads may populate the normal
+caches; their latest observed activity is reported separately as
+`DriveProbeLastActivityUtc` and `OldCacheProbeLastActivityUtc`, without resetting
+ordinary cache inactivity. When a recent probe write is the only observed
+activity, `DriveActivityStatus` reports `InactiveProbeWritesObserved` rather
+than treating the cache as organically active. Temporary workspaces are removed
+afterward. A probe that times out, cannot reach its registry, or lacks cache
+evidence is reported as unverified/failed.
 
 Activity is based on cache-file write timestamps and changes observed between
 complete scans; Windows last-access timestamps are not reliable enough to use.
@@ -341,6 +350,8 @@ scan, because retained files can predate the check.
 Probe-window file changes are reported only when both bounded snapshots are
 complete. Otherwise their location is unknown; complete before/after changes
 may include writes from other processes running concurrently with the probe.
+Timed-out commands are stopped with their child process tree; a failure to
+confirm termination is reported as an error rather than a normal timeout result.
 
 Set the user environment variable `DOTFILES_PACKAGE_CACHE_CHECK_INTERVAL_HOURS`
 to adjust the apply-time interval (default `24`). Set it to `0` to disable the
