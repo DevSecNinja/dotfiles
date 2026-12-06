@@ -505,6 +505,50 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
             }
         }
 
+        It "Should treat sops edit exit 200 (file unchanged) as success, skip validation and clean up" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                Mock Invoke-SopsOpNative {
+                    if ($FilePath -eq 'mise') {
+                        return [pscustomobject]@{ ExitCode = 0; Output = 'C:\tools\sops.exe' }
+                    }
+                    $envArg = $ArgumentList | Where-Object { $_ -like '--env-file=*' }
+                    [void]$script:Calls.Add([pscustomobject]@{ Args = $ArgumentList; EnvFile = ($envArg -replace '^--env-file=', '') })
+                    $code = if ($ArgumentList -contains 'edit') { 200 } else { 0 }
+                    return [pscustomobject]@{ ExitCode = $code; Output = $null }
+                }
+
+                { Invoke-SopsOp -File 'secret.sops.env' -Variable 'A' -Reference $Ref -RepoRoot $Repo -Force } |
+                    Should -Not -Throw
+
+                $script:Calls.Count | Should -Be 1
+                $script:Calls[0].Args | Should -Contain 'edit'
+                Should -Invoke Write-Host -ParameterFilter { "$Object" -like '*No changes made*' } -Times 1 -Exactly
+                Should -Invoke Write-Host -ParameterFilter { "$Object" -like '*Edit finished*' } -Times 0 -Exactly
+                Test-Path -LiteralPath $script:Calls[0].EnvFile | Should -BeFalse
+                $env:SOPS_BIN | Should -BeNullOrEmpty
+                $env:SOPS_EDITOR | Should -Be 'previous-editor'
+            }
+        }
+
+        It "Should still fail on exit code 200 from a step other than sops edit" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                Mock Invoke-SopsOpNative {
+                    if ($FilePath -eq 'mise') {
+                        return [pscustomobject]@{ ExitCode = 0; Output = 'C:\tools\sops.exe' }
+                    }
+                    [void]$script:Calls.Add($ArgumentList)
+                    $code = if ($ArgumentList -contains 'edit') { 0 } else { 200 }
+                    return [pscustomobject]@{ ExitCode = $code; Output = $null }
+                }
+
+                { Invoke-SopsOp -File 'secret.sops.env' -Variable 'A' -Reference $Ref -RepoRoot $Repo -Force } |
+                    Should -Throw "*'Validate secrets' failed with exit code 200*"
+                $script:Calls.Count | Should -Be 2
+            }
+        }
+
         It "Should reject a malformed reference without echoing it" {
             InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName } {
                 param($Repo)

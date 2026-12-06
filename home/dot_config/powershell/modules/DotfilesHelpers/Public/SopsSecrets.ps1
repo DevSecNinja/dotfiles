@@ -181,11 +181,13 @@ function Invoke-SopsOpStep {
     .SYNOPSIS
         Run one command under `op run --env-file=<temp> --`.
     .DESCRIPTION
-        Throws on a non-zero exit code. The failure message carries only the step
-        name and exit code, and the step is never retried automatically.
+        Throws on an exit code not listed in -SuccessExitCode (default 0). The
+        failure message carries only the step name and exit code, and the step is
+        never retried automatically. When -SuccessExitCode is given, the accepted
+        exit code is returned so the caller can tell the outcomes apart.
     #>
     [CmdletBinding()]
-    [OutputType([void])]
+    [OutputType([void], [int])]
     param(
         [Parameter(Mandatory = $true)]
         [string]$Name,
@@ -200,7 +202,10 @@ function Invoke-SopsOpStep {
         [string[]]$ArgumentList = @(),
 
         [Parameter(Mandatory = $false)]
-        [string]$InputText
+        [string]$InputText,
+
+        [Parameter(Mandatory = $false)]
+        [int[]]$SuccessExitCode = @(0)
     )
 
     Write-Host ">> $Name" -ForegroundColor Cyan
@@ -214,8 +219,11 @@ function Invoke-SopsOpStep {
     }
 
     $result = Invoke-SopsOpNative @native
-    if ($result.ExitCode -ne 0) {
+    if ($SuccessExitCode -notcontains $result.ExitCode) {
         throw "Step '$Name' failed with exit code $($result.ExitCode). Not retrying; fix the cause and run the command again."
+    }
+    if ($PSBoundParameters.ContainsKey('SuccessExitCode')) {
+        return [int]$result.ExitCode
     }
 }
 
@@ -580,8 +588,14 @@ function Invoke-SopsOp {
         switch ($Mode) {
             'Edit' {
                 $env:SOPS_EDITOR = 'code --wait'
-                Invoke-SopsOpStep -Name 'Edit secrets with sops' -EnvFile $envFile -FilePath $sopsPath `
-                    -ArgumentList @('edit', '--input-type', 'dotenv', '--output-type', 'dotenv', $fileArg)
+                # sops exits 200 (FileHasNotBeenModified) when the editor closes without changes.
+                $editExit = Invoke-SopsOpStep -Name 'Edit secrets with sops' -EnvFile $envFile -FilePath $sopsPath `
+                    -ArgumentList @('edit', '--input-type', 'dotenv', '--output-type', 'dotenv', $fileArg) `
+                    -SuccessExitCode @(0, 200)
+                if ($editExit -eq 200) {
+                    Write-Host "[OK] No changes made to $File; later steps skipped." -ForegroundColor Green
+                    return
+                }
                 if ($names.Count -gt 0) {
                     & $validate
                 }
