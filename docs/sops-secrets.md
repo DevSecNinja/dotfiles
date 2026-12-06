@@ -93,8 +93,16 @@ VS Code Local History keeps a copy of edited files under
 disk after the editor closes.
 
 These dotfiles do **not** change your VS Code user settings. Configure the
-exclusion in the workspace settings of the repository that holds the SOPS
-files (`.vscode/settings.json`):
+exclusion yourself, in a place that applies to the VS Code window that opens
+the temp file. `code --wait` receives only the temp-file path, so it may open
+in another workspace or an empty window that never loads the repository's
+`.vscode/settings.json`. Either:
+
+- add it to the user settings of the VS Code profile you normally use (works
+    for every window of that profile), or
+- add it to the repository's `.vscode/settings.json` and make sure the edit
+    opens in a window of that workspace (for example, keep that workspace open
+    in the running VS Code instance).
 
 ```json
 "workbench.localHistory.exclude": {

@@ -342,7 +342,7 @@ function Invoke-SopsOp {
             Write-Host "  - $File opens in VS Code via sops as a PLAINTEXT temp file under %TEMP%; close the editor to re-encrypt it."
             Write-Host "  - Changed file: $File (re-encrypted in place)."
             # Static reminder only: the user's VS Code settings are never read or changed.
-            Write-Host '  - Note: VS Code Local History can keep a copy of the plaintext temp file. Make sure workbench.localHistory.exclude covers secret*.sops.env in the repository workspace settings (.vscode/settings.json); see docs/sops-secrets.md.'
+            Write-Host '  - Note: VS Code Local History can keep a copy of the plaintext temp file. Make sure workbench.localHistory.exclude covers secret*.sops.env in the settings of the window that opens it: the active profile''s user settings, or the repository workspace settings only if the file opens in that workspace window (see docs/sops-secrets.md).'
         }
         'Generate' {
             Write-Host "  - Changed file: $File (GENERATE sentinels added for missing variables, random values written encrypted; existing values are preserved)."
