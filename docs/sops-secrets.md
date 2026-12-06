@@ -30,6 +30,9 @@ Invoke-SopsOp -File services/app/secret.sops.env -Variable DB_PASSWORD, API_TOKE
 # Add missing variables as random values (NAME=BYTES, 16 to 1024 bytes)
 Invoke-SopsOp -Mode Generate -File services/app/secret.sops.env -Variable DB_PASSWORD=32
 
+# Remove keys (no editor, no plaintext file), validate the rest and check the diff
+Invoke-SopsOp -Mode Unset -File services/app/secret.sops.env -Remove OLD_TOKEN -Variable DB_PASSWORD, API_TOKEN -ShowDiff
+
 # Validate only (no file changes)
 Invoke-SopsOp -Mode Validate -File services/app/secret.sops.env -Variable DB_PASSWORD
 ```
@@ -38,10 +41,39 @@ Invoke-SopsOp -Mode Validate -File services/app/secret.sops.env -Variable DB_PAS
 | ------------ | ----------------------------------------------------------------------------------- |
 | `-File`      | Encrypted dotenv file, relative to `-RepoRoot`.                                     |
 | `-Reference` | `op://<vault>/<item>/<field>` of the Age key. Defaults to `$env:SOPS_OP_REFERENCE`. |
-| `-Mode`      | `Edit` (default), `Generate` or `Validate`.                                         |
+| `-Mode`      | `Edit` (default), `Generate`, `Unset` or `Validate`.                                |
 | `-Variable`  | Variable names to validate, or `NAME=BYTES` specs in Generate mode.                 |
+| `-Remove`    | Unset mode: keys to remove. They must exist and may not be in `-Variable`.          |
+| `-ShowDiff`  | Unset mode: print `git diff --stat` and check removed keys show only as `-` lines.  |
 | `-RepoRoot`  | Repository with the `scripts/` helpers. Defaults to the current directory.          |
 | `-Force`     | Skip the confirmation prompt (the disclosure is still printed).                     |
+
+### Removing keys (Unset mode)
+
+`-Mode Unset` runs `sops unset --input-type dotenv --output-type dotenv <file> '["KEY"]'`
+once per key under `op run`. Nothing is decrypted to disk and no editor opens.
+When `-Variable` is given, the repository validator then checks those
+variables. With `-ShowDiff` the helper prints `git diff --stat` for the file and
+checks, without printing any value, that each removed key is gone from the file
+and appears only as a removed (`-`) line in the diff, never as an added one.
+The check fails the command otherwise. A key that was never committed has no
+removed line; that is reported as informational.
+
+### Supplying the reference
+
+The `op://` reference is never stored in this repository. Use one of:
+
+1. `-Reference 'op://<vault>/<item>/<field>'` for a single call.
+2. `$env:SOPS_OP_REFERENCE = '<reference>'` for the current session.
+3. A saved default so you never retype it: set it once as a user environment
+    variable, then open a new terminal.
+
+    ```powershell
+    [Environment]::SetEnvironmentVariable('SOPS_OP_REFERENCE', '<your op:// reference>', 'User')
+    ```
+
+    The reference is only a pointer to the Age key, not the key itself, but
+    keep it out of shared profiles and repositories.
 
 Set the reference once per session instead of passing it every time:
 
@@ -59,6 +91,8 @@ Bash:
 
 - `scripts/validate-sops-secrets.sh <file> <VAR names>`
 - `scripts/generate-sops-secrets.sh <file> NAME=BYTES ...` (Generate mode)
+
+Unset mode only needs the validator when `-Variable` is given, and `git` for `-ShowDiff`.
 
 `sops` is resolved with `mise which sops` from the target repository root, so
 run `mise install` in that repository first. Git for Windows must be installed: the helper uses
@@ -84,6 +118,10 @@ when it is the reference in use.
 
 A failed step is **never retried automatically**. The error contains only the
 step name and exit code; fix the cause and run the command again.
+
+`SOPS_AGE_KEY_CMD` is cleared for the duration of the call (it does not work
+with `sops.exe` on Windows) and restored afterwards, like `SOPS_BIN` and
+`SOPS_EDITOR`.
 
 ## Keep the plaintext out of VS Code Local History
 

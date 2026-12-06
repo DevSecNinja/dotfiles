@@ -144,10 +144,65 @@ function Invoke-SopsOpStep {
     }
 }
 
+function Test-SopsRemovedKey {
+    <#
+    .SYNOPSIS
+        Show `git diff --stat` for a file and check that removed keys appear only as removed lines.
+    .DESCRIPTION
+        Never prints diff content or values. Returns $true when every key is gone
+        from the file and none shows up as an added line. A key without a removed
+        line in the diff was not committed before; that is reported but passes.
+        Must run with the repository root as the current location.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$File,
+
+        [Parameter(Mandatory = $true)]
+        [string[]]$Key
+    )
+
+    $stat = Invoke-SopsOpNative -FilePath 'git' -ArgumentList @('diff', '--stat', '--', $File)
+    if ($stat.ExitCode -ne 0) {
+        Write-Warning "git diff --stat failed (exit code $($stat.ExitCode)); skipping the removed-key check."
+        return $false
+    }
+
+    $diff = Invoke-SopsOpNative -FilePath 'git' -ArgumentList @('diff', '-U0', '--', $File) -Capture
+    if ($diff.ExitCode -ne 0) {
+        Write-Warning "git diff failed (exit code $($diff.ExitCode)); skipping the removed-key check."
+        return $false
+    }
+    $lines = @($diff.Output | ForEach-Object { "$_" })
+    $current = Get-Content -LiteralPath $File -Raw
+
+    $ok = $true
+    foreach ($name in $Key) {
+        $escaped = [regex]::Escape($name)
+        $removed = @($lines | Where-Object { $_ -match "^-$escaped=" }).Count
+        $added = @($lines | Where-Object { $_ -match "^\+$escaped=" }).Count
+        $present = $current -match "(?m)^$escaped="
+        if ($present -or $added -gt 0) {
+            Write-Host "[FAIL] $name is still present in $File." -ForegroundColor Red
+            $ok = $false
+        }
+        elseif ($removed -gt 0) {
+            Write-Host "[OK] $name appears only as a removed line in the diff." -ForegroundColor Green
+        }
+        else {
+            Write-Host "[INFO] $name is absent from $File, but the diff has no removed line for it (it was not committed before)." -ForegroundColor Yellow
+        }
+    }
+
+    return $ok
+}
+
 function Invoke-SopsOp {
     <#
     .SYNOPSIS
-        Edit, generate or validate a SOPS-encrypted dotenv file using an Age key stored in 1Password.
+        Edit, generate, validate or remove keys from a SOPS-encrypted dotenv file using an Age key stored in 1Password.
 
     .DESCRIPTION
         Prints a disclosure of what will touch 1Password and which files change,
@@ -155,18 +210,23 @@ function Invoke-SopsOp {
         `op run --env-file=<temp> --`, where the temp env file holds
         `SOPS_AGE_KEY=<op:// reference>`. The temp env file and the SOPS_BIN /
         SOPS_EDITOR variables are cleaned up (restored to their previous values)
-        in a finally block, even on failure. A failed step is never retried.
+        in a finally block, even on failure. SOPS_AGE_KEY_CMD is cleared for the
+        run, because it does not work with sops.exe on Windows. A failed step is
+        never retried.
 
         Modes:
           Edit      `sops edit` in VS Code (`code --wait`), then the repo
                     validator when -Variable is given. The editor file is
-                    plaintext under %TEMP%\<digits>\; keep it
-                                        out of VS Code Local History with a workspace-level
-                                        workbench.localHistory.exclude (see docs/sops-secrets.md).
+                    plaintext under %TEMP%\<digits>\; keep it out of VS Code
+                    Local History (see docs/sops-secrets.md).
           Generate  Add the GENERATE sentinel for each missing NAME=BYTES
                     variable (`sops set --value-stdin`), run
                     scripts/generate-sops-secrets.sh, then the validator.
                     Existing values are preserved.
+          Unset     Remove the keys named in -Remove (`sops unset`, no plaintext
+                    file and no editor), then run the validator when -Variable
+                    is given. -ShowDiff adds `git diff --stat` and checks that
+                    each removed key appears only as a removed line.
           Validate  Run scripts/validate-sops-secrets.sh only.
 
         The Age key, decrypted values and the op:// reference are never printed.
@@ -179,11 +239,19 @@ function Invoke-SopsOp {
         Defaults to the SOPS_OP_REFERENCE environment variable.
 
     .PARAMETER Mode
-        Edit (default), Generate or Validate.
+        Edit (default), Generate, Unset or Validate.
 
     .PARAMETER Variable
-        Edit/Validate: variable names the validator must find. Generate:
+        Edit/Unset/Validate: variable names the validator must find. Generate:
         NAME=BYTES specs (16 to 1024 bytes). Required for Generate and Validate.
+
+    .PARAMETER Remove
+        Unset mode only: variable names to remove from the file. They must exist
+        in the file and may not also be listed in -Variable.
+
+    .PARAMETER ShowDiff
+        Unset mode only: after the changes, print `git diff --stat` for the file
+        and check that every removed key shows only as a removed line.
 
     .PARAMETER RepoRoot
         Repository that contains the scripts/ helpers. Defaults to the current directory.
@@ -196,6 +264,9 @@ function Invoke-SopsOp {
 
     .EXAMPLE
         Invoke-SopsOp -Mode Generate -File services/app/secret.sops.env -Variable DB_PASSWORD=32
+
+    .EXAMPLE
+        Invoke-SopsOp -Mode Unset -File services/app/secret.sops.env -Remove OLD_TOKEN -Variable DB_PASSWORD -ShowDiff
     #>
     [CmdletBinding()]
     [OutputType([void])]
@@ -208,11 +279,17 @@ function Invoke-SopsOp {
         [string]$Reference,
 
         [Parameter(Mandatory = $false)]
-        [ValidateSet('Edit', 'Generate', 'Validate')]
+        [ValidateSet('Edit', 'Generate', 'Unset', 'Validate')]
         [string]$Mode = 'Edit',
 
         [Parameter(Mandatory = $false)]
         [string[]]$Variable = @(),
+
+        [Parameter(Mandatory = $false)]
+        [string[]]$Remove = @(),
+
+        [Parameter(Mandatory = $false)]
+        [switch]$ShowDiff,
 
         [Parameter(Mandatory = $false)]
         [string]$RepoRoot = (Get-Location).Path,
@@ -233,6 +310,12 @@ function Invoke-SopsOp {
 
     if ($Mode -in @('Generate', 'Validate') -and $Variable.Count -eq 0) {
         throw "-Variable is required for -Mode $Mode."
+    }
+    if ($Mode -eq 'Unset' -and $Remove.Count -eq 0) {
+        throw '-Remove is required for -Mode Unset.'
+    }
+    if ($Mode -ne 'Unset' -and ($Remove.Count -gt 0 -or $ShowDiff)) {
+        throw '-Remove and -ShowDiff can only be used with -Mode Unset.'
     }
 
     # `op run` resolves every op:// value in the inherited environment, not only
@@ -262,6 +345,17 @@ function Invoke-SopsOp {
         }
     }
 
+    $removeNames = @()
+    foreach ($item in $Remove) {
+        if ($item -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
+            throw "Invalid variable name '$item' in -Remove."
+        }
+        if ($names -contains $item) {
+            throw "'$item' is in both -Remove and -Variable; the validator would fail on a removed key."
+        }
+        $removeNames += $item
+    }
+
     $RepoRoot = (Resolve-Path -LiteralPath $RepoRoot -ErrorAction Stop).Path
     $targetPath = Join-Path $RepoRoot $File
     if (-not (Test-Path -LiteralPath $targetPath -PathType Leaf)) {
@@ -271,8 +365,13 @@ function Invoke-SopsOp {
     if ($targetText -notmatch '(?m)^sops_version=') {
         throw "$File does not look like a SOPS-encrypted dotenv file; refusing to continue."
     }
+    foreach ($name in $removeNames) {
+        if ($targetText -notmatch "(?m)^$([regex]::Escape($name))=") {
+            throw "$name is not present in $File; nothing to remove."
+        }
+    }
 
-    $needsScripts = ($Mode -ne 'Edit') -or ($names.Count -gt 0)
+    $needsScripts = ($Mode -in @('Generate', 'Validate')) -or ($names.Count -gt 0)
     $validator = 'scripts/validate-sops-secrets.sh'
     $generator = 'scripts/generate-sops-secrets.sh'
     if ($needsScripts) {
@@ -330,6 +429,7 @@ function Invoke-SopsOp {
     $opCalls = switch ($Mode) {
         'Edit' { 1 + $(if ($names.Count -gt 0) { 1 } else { 0 }) }
         'Generate' { $missingSentinels.Count + 2 }
+        'Unset' { $removeNames.Count + $(if ($names.Count -gt 0) { 1 } else { 0 }) }
         'Validate' { 1 }
     }
 
@@ -347,6 +447,12 @@ function Invoke-SopsOp {
         'Generate' {
             Write-Host "  - Changed file: $File (GENERATE sentinels added for missing variables, random values written encrypted; existing values are preserved)."
         }
+        'Unset' {
+            Write-Host "  - Removes $($removeNames -join ', ') from $File via 'sops unset' (re-encrypted in place). No plaintext temp file and no editor are used."
+            if ($ShowDiff) {
+                Write-Host '  - Afterwards: git diff --stat for the file and a check that each removed key shows only as a removed line. No values are printed.'
+            }
+        }
         'Validate' {
             Write-Host '  - No file is changed. Only variable names and error text are printed.'
         }
@@ -362,11 +468,13 @@ function Invoke-SopsOp {
     $envFile = Join-Path ([System.IO.Path]::GetTempPath()) ("sops-op-$([guid]::NewGuid().ToString('N')).env")
     $savedBin = $env:SOPS_BIN
     $savedEditor = $env:SOPS_EDITOR
+    $savedKeyCmd = $env:SOPS_AGE_KEY_CMD
 
     Push-Location $RepoRoot
     try {
         [System.IO.File]::WriteAllText($envFile, "SOPS_AGE_KEY=`"$Reference`"`n", (New-Object System.Text.UTF8Encoding($false)))
         $env:SOPS_BIN = $sopsPath
+        Remove-Item Env:SOPS_AGE_KEY_CMD -ErrorAction SilentlyContinue
 
         $validate = {
             Invoke-SopsOpStep -Name 'Validate secrets' -EnvFile $envFile -FilePath $bashPath `
@@ -395,6 +503,21 @@ function Invoke-SopsOp {
                     -ArgumentList (@($generator, $fileArg) + $generateSpecs)
                 & $validate
             }
+            'Unset' {
+                foreach ($name in $removeNames) {
+                    Invoke-SopsOpStep -Name "Remove $name with sops" -EnvFile $envFile -FilePath $sopsPath `
+                        -ArgumentList @('unset', '--input-type', 'dotenv', '--output-type', 'dotenv', $fileArg, "[""$name""]")
+                }
+                if ($names.Count -gt 0) {
+                    & $validate
+                }
+                else {
+                    Write-Host '[SKIP] No -Variable given; validation skipped.' -ForegroundColor Yellow
+                }
+                if ($ShowDiff -and -not (Test-SopsRemovedKey -File $fileArg -Key $removeNames)) {
+                    throw "The removed-key check failed for $File. Review it with git diff before committing."
+                }
+            }
             'Validate' {
                 & $validate
             }
@@ -405,7 +528,7 @@ function Invoke-SopsOp {
     finally {
         Pop-Location
         Remove-Item -LiteralPath $envFile -Force -ErrorAction SilentlyContinue
-        foreach ($entry in @(@('SOPS_BIN', $savedBin), @('SOPS_EDITOR', $savedEditor))) {
+        foreach ($entry in @(@('SOPS_BIN', $savedBin), @('SOPS_EDITOR', $savedEditor), @('SOPS_AGE_KEY_CMD', $savedKeyCmd))) {
             if ($null -eq $entry[1]) {
                 Remove-Item -LiteralPath "Env:$($entry[0])" -ErrorAction SilentlyContinue
             }

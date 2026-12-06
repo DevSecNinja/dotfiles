@@ -37,13 +37,14 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
         }
         Set-Content -LiteralPath (Join-Path $script:repo.FullName 'secret.sops.env') -Value @(
             'EXISTING=ENC[AES256_GCM,data:abc]'
+            'OLD_KEY=ENC[AES256_GCM,data:def]'
             'sops_version=3.9.0'
         )
         $script:ref = 'op://fake-vault/fake-item/fake-field'
         $script:savedBin = $env:SOPS_BIN
         $script:savedEditor = $env:SOPS_EDITOR
         $script:savedRefs = @(Get-ChildItem -Path Env: | Where-Object { $_.Value -match '^\s*op://' } | ForEach-Object { , @($_.Name, $_.Value) })
-        $script:savedOther = @{ SOPS_OP_REFERENCE = $env:SOPS_OP_REFERENCE; OTHER_TOKEN = $env:OTHER_TOKEN }
+        $script:savedOther = @{ SOPS_OP_REFERENCE = $env:SOPS_OP_REFERENCE; OTHER_TOKEN = $env:OTHER_TOKEN; SOPS_AGE_KEY_CMD = $env:SOPS_AGE_KEY_CMD }
         $env:SOPS_EDITOR = 'previous-editor'
         Remove-Item Env:SOPS_BIN -ErrorAction SilentlyContinue
         foreach ($saved in $script:savedRefs) { Remove-Item -LiteralPath "Env:$($saved[0])" -ErrorAction SilentlyContinue }
@@ -194,6 +195,116 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
                 Invoke-SopsOp -Mode Validate -File 'secret.sops.env' -Variable 'A', 'B' -Reference $Ref -RepoRoot $Repo -Force
                 $script:Calls.Count | Should -Be 1
                 $script:Calls[0].Args | Should -Contain 'scripts/validate-sops-secrets.sh'
+            }
+        }
+    }
+
+    Context "Unset mode" {
+        BeforeEach {
+            $env:SOPS_AGE_KEY_CMD = 'previous-key-cmd'
+            InModuleScope DotfilesHelpers {
+                $script:Calls = [System.Collections.ArrayList]::new()
+                $script:GitDiff = @('-OLD_KEY=ENC[AES256_GCM,data:def]')
+                Mock Get-Command { [pscustomobject]@{ Name = 'op' } } -ParameterFilter { $Name -eq 'op' }
+                Mock Get-SopsGitBashPath { 'C:\Program Files\Git\bin\bash.exe' }
+                Mock Get-SopsOpConfirmation { $true }
+                Mock Write-Host { }
+                Mock Write-Warning { }
+                Mock Invoke-SopsOpNative {
+                    if ($FilePath -eq 'mise') {
+                        return [pscustomobject]@{ ExitCode = 0; Output = 'C:\tools\mise\sops.exe' }
+                    }
+                    if ($FilePath -eq 'git') {
+                        [void]$script:Calls.Add([pscustomobject]@{ Git = $ArgumentList })
+                        return [pscustomobject]@{ ExitCode = 0; Output = $(if ($Capture) { $script:GitDiff }) }
+                    }
+                    $envArg = $ArgumentList | Where-Object { $_ -like '--env-file=*' }
+                    [void]$script:Calls.Add([pscustomobject]@{
+                            Args       = $ArgumentList
+                            EnvFile    = ($envArg -replace '^--env-file=', '')
+                            EnvContent = (Get-Content -LiteralPath ($envArg -replace '^--env-file=', '') -Raw)
+                            KeyCmd     = $env:SOPS_AGE_KEY_CMD
+                        })
+                    if ($ArgumentList -contains 'unset') {
+                        $key = ($ArgumentList[-1] -replace '[\[\]"]', '')
+                        $path = $ArgumentList[-2]
+                        $kept = @(Get-Content -LiteralPath $path | Where-Object { $_ -notmatch "^$key=" })
+                        Set-Content -LiteralPath $path -Value $kept
+                    }
+                    return [pscustomobject]@{ ExitCode = 0; Output = $null }
+                }
+            }
+        }
+
+        AfterEach {
+            Remove-Item Env:SOPS_AGE_KEY_CMD -ErrorAction SilentlyContinue
+        }
+
+        It "Should unset each key under op run, validate, and run the diff check" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                Invoke-SopsOp -Mode Unset -File 'secret.sops.env' -Remove 'OLD_KEY' -Variable 'EXISTING' -ShowDiff -Reference $Ref -RepoRoot $Repo -Force
+
+                $unset = @($script:Calls | Where-Object { $_.Args -contains 'unset' })
+                $unset.Count | Should -Be 1
+                $unset[0].Args[0] | Should -Be 'run'
+                $unset[0].Args | Should -Contain '["OLD_KEY"]'
+                $unset[0].Args | Should -Contain 'dotenv'
+                $unset[0].EnvContent | Should -Be "SOPS_AGE_KEY=`"$Ref`"`n"
+                $unset[0].KeyCmd | Should -BeNullOrEmpty
+                @($script:Calls | Where-Object { $_.Args -contains 'edit' }).Count | Should -Be 0
+                @($script:Calls | Where-Object { $_.Args -contains 'scripts/validate-sops-secrets.sh' }).Count | Should -Be 1
+                $git = @($script:Calls | Where-Object { $_.Git })
+                $git.Count | Should -Be 2
+                $git[0].Git | Should -Contain '--stat'
+                Should -Not -Invoke Write-Host -ParameterFilter { "$Object" -match 'op://|ENC\[|fake-vault' }
+            }
+        }
+
+        It "Should clean up the temp env file and restore SOPS_AGE_KEY_CMD" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                Invoke-SopsOp -Mode Unset -File 'secret.sops.env' -Remove 'OLD_KEY' -Reference $Ref -RepoRoot $Repo -Force
+                Test-Path -LiteralPath $script:Calls[0].EnvFile | Should -BeFalse
+                $env:SOPS_AGE_KEY_CMD | Should -Be 'previous-key-cmd'
+                $env:SOPS_BIN | Should -BeNullOrEmpty
+            }
+        }
+
+        It "Should skip validation and the diff check when not requested" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                Invoke-SopsOp -Mode Unset -File 'secret.sops.env' -Remove 'OLD_KEY' -Reference $Ref -RepoRoot $Repo -Force
+                $script:Calls.Count | Should -Be 1
+            }
+        }
+
+        It "Should fail the check when the removed key shows up as an added line" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                $script:GitDiff = @('-OLD_KEY=ENC[AES256_GCM,data:def]', '+OLD_KEY=ENC[AES256_GCM,data:new]')
+                { Invoke-SopsOp -Mode Unset -File 'secret.sops.env' -Remove 'OLD_KEY' -ShowDiff -Reference $Ref -RepoRoot $Repo -Force } |
+                    Should -Throw '*removed-key check failed*'
+            }
+        }
+
+        It "Should not throw when the key had no removed line because it was never committed" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                $script:GitDiff = @()
+                { Invoke-SopsOp -Mode Unset -File 'secret.sops.env' -Remove 'OLD_KEY' -ShowDiff -Reference $Ref -RepoRoot $Repo -Force } |
+                    Should -Not -Throw
+            }
+        }
+
+        It "Should reject a key that is not in the file, a missing -Remove, and overlapping lists" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                { Invoke-SopsOp -Mode Unset -File 'secret.sops.env' -Remove 'NOPE' -Reference $Ref -RepoRoot $Repo -Force } | Should -Throw '*not present*'
+                { Invoke-SopsOp -Mode Unset -File 'secret.sops.env' -Reference $Ref -RepoRoot $Repo -Force } | Should -Throw '*-Remove is required*'
+                { Invoke-SopsOp -Mode Unset -File 'secret.sops.env' -Remove 'OLD_KEY' -Variable 'OLD_KEY' -Reference $Ref -RepoRoot $Repo -Force } | Should -Throw '*both -Remove and -Variable*'
+                { Invoke-SopsOp -Mode Validate -File 'secret.sops.env' -Variable 'A' -Remove 'OLD_KEY' -Reference $Ref -RepoRoot $Repo -Force } | Should -Throw '*only be used with -Mode Unset*'
+                $script:Calls.Count | Should -Be 0
             }
         }
     }
