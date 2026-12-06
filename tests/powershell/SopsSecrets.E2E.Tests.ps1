@@ -70,7 +70,6 @@ BeforeAll {
             # quotes in ["NAME"]; the real op.exe does not. A .ps1 shim receives them intact.
             $ps1 = @(
                 '$bashArgs = @(' + (ConvertTo-E2ELiteral $target) + ') + $args'
-                'if ($PSVersionTable.PSVersion -lt [version]''7.3'') { $bashArgs = @($bashArgs | ForEach-Object { $_.Replace(''"'', ''\"'') }) }'
                 '$input | & ' + (ConvertTo-E2ELiteral $script:Tools.Bash) + ' @bashArgs'
                 'exit $LASTEXITCODE'
             ) -join "`r`n"
@@ -143,7 +142,7 @@ BeforeAll {
         $runner = Join-Path $script:Work 'run.ps1'
         Set-Content -LiteralPath $runner -Value $script_ -Encoding UTF8
 
-        $output = & $script:Pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $runner 2>&1
+        $output = '' | & $script:Pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $runner 2>&1
         return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = ($output | ForEach-Object { "$_" }) -join "`n" }
     }
 
@@ -372,6 +371,21 @@ Describe 'Invoke-SopsOp end-to-end (real sops, fake op)' -Tag 'E2E' -Skip:$e2eSk
             $opLog = @(Get-E2EOpLog)
             $opLog.Count | Should -Be 2
             $opLog | ForEach-Object { $_ | Should -Match 'key_cmd=unset' }
+        }
+
+        It 'does not print the edited line when sops rejects malformed dotenv input' {
+            $env:EDITOR_STUB_ACTION = 'malformed'
+            $env:EDITOR_STUB_VALUE = 'leaky-e2e-plaintext'
+
+            $result = Invoke-E2ESopsOp @{ Mode = 'Edit'; File = 'secret.sops.env'; Reference = $script:Reference }
+
+            # sops reports the bad line, asks to re-open the editor, and the stub then repairs it.
+            $result.Output | Should -Not -Match 'leaky-e2e-plaintext'
+            $result.Output | Should -Match 'Press enter to return to the editor'
+            $result.Output | Should -Match 'details hidden'
+            Assert-E2ENoLeak -Text $result.Output -Extra ($script:Plaintexts + 'leaky-e2e-plaintext')
+            $result.ExitCode | Should -Be 0 -Because $result.Output
+            (Get-E2EDecrypted)['OLD_KEY'] | Should -Be 'old-value-e2e-xyz'
         }
 
         It 'does not retry or leave files when the editor fails' {

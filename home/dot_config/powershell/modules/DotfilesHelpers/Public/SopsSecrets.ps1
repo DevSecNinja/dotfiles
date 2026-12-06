@@ -31,6 +31,10 @@ function Invoke-SopsOpNative {
         Text written to the process's stdin.
     .PARAMETER Capture
         Return stdout in the result instead of streaming it.
+    .PARAMETER RedactOutput
+        Stream output but hide the details of sops parse errors, which quote the
+        offending plaintext line (`invalid dotenv input line: <line>`). The
+        "Press enter to return to the editor" prompt stays visible.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -45,7 +49,10 @@ function Invoke-SopsOpNative {
         [string]$InputText,
 
         [Parameter(Mandatory = $false)]
-        [switch]$Capture
+        [switch]$Capture,
+
+        [Parameter(Mandatory = $false)]
+        [switch]$RedactOutput
     )
 
     $output = $null
@@ -56,7 +63,10 @@ function Invoke-SopsOpNative {
         $ArgumentList = @($ArgumentList | ForEach-Object { $_.Replace('"', '\"') })
     }
 
-    if ($PSBoundParameters.ContainsKey('InputText')) {
+    if ($RedactOutput) {
+        & $FilePath @ArgumentList 2>&1 | ForEach-Object { ConvertTo-SopsRedactedLine -Line "$_" } | Out-Host
+    }
+    elseif ($PSBoundParameters.ContainsKey('InputText')) {
         if ($Capture) { $output = $InputText | & $FilePath @ArgumentList }
         else { $InputText | & $FilePath @ArgumentList | Out-Host }
     }
@@ -66,6 +76,23 @@ function Invoke-SopsOpNative {
     }
 
     return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
+}
+
+function ConvertTo-SopsRedactedLine {
+    <#
+    .SYNOPSIS
+        Hide the quoted plaintext in a sops parse-error line.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
+        [string]$Line
+    )
+
+    $Line -replace '(?i)\berror=".*$', 'error="<details hidden: may quote plaintext>"' `
+        -replace '(?i)invalid dotenv input line:.*$', 'invalid dotenv input line: <hidden>'
 }
 
 function Get-SopsGitBashPath {
@@ -134,7 +161,10 @@ function Invoke-SopsOpStep {
         [string[]]$ArgumentList = @(),
 
         [Parameter(Mandatory = $false)]
-        [string]$InputText
+        [string]$InputText,
+
+        [Parameter(Mandatory = $false)]
+        [switch]$RedactOutput
     )
 
     Write-Host ">> $Name" -ForegroundColor Cyan
@@ -143,6 +173,9 @@ function Invoke-SopsOpStep {
     $native = @{ FilePath = 'op'; ArgumentList = $opArgs }
     if ($PSBoundParameters.ContainsKey('InputText')) {
         $native.InputText = $InputText
+    }
+    if ($RedactOutput) {
+        $native.RedactOutput = $true
     }
 
     $result = Invoke-SopsOpNative @native
@@ -245,7 +278,8 @@ function Invoke-SopsOp {
 
     .PARAMETER Reference
         The 1Password secret reference holding the Age key (op://<vault>/<item>/<field>).
-        Defaults to the SOPS_OP_REFERENCE environment variable.
+        Defaults to the SOPS_OP_REFERENCE environment variable, which holds the
+        reference without the op:// prefix (the full form is accepted too).
 
     .PARAMETER Mode
         Edit (default), Generate, Unset or Validate.
@@ -309,13 +343,18 @@ function Invoke-SopsOp {
 
     if (-not $Reference) {
         $Reference = $env:SOPS_OP_REFERENCE
+        # The per-machine default is stored without the op:// scheme so that
+        # unrelated `op run` calls do not resolve it; accept the full form too.
+        if ($Reference -and $Reference -notmatch '^\s*op://') {
+            $Reference = "op://$($Reference.Trim())"
+        }
     }
     if (-not $Reference) {
         throw ('No 1Password reference is configured for the SOPS Age key. ' +
             'Ask the user to configure it once on this machine, then open a new terminal: ' +
             "(1) run 'chezmoi init --prompt' and enter the op://<vault>/<item>/<field> reference when asked " +
             '(skipping the prompt leaves it unset); or ' +
-            "(2) run: [Environment]::SetEnvironmentVariable('SOPS_OP_REFERENCE', '<op://vault/item/field>', 'User'). " +
+            "(2) run: [Environment]::SetEnvironmentVariable('SOPS_OP_REFERENCE', '<vault>/<item>/<field>', 'User') (the reference without the op:// prefix). " +
             'For a single call, pass -Reference instead. See docs/sops-secrets.md.')
     }
     if ($Reference -notmatch '^op://[^/]+/[^/]+/.+$' -or $Reference -match '["$\r\n]') {
@@ -334,8 +373,9 @@ function Invoke-SopsOp {
 
     # `op run` resolves every op:// value in the inherited environment, not only
     # the env file, so an unrelated reference would be read and passed to the child.
+    # SOPS_OP_REFERENCE is exempt: it is removed from the environment for the op calls.
     $inherited = @(Get-ChildItem -Path Env: | Where-Object {
-            $_.Value -match '^\s*op://' -and -not ($_.Name -eq 'SOPS_OP_REFERENCE' -and $_.Value -ceq $Reference)
+            $_.Value -match '^\s*op://' -and $_.Name -ne 'SOPS_OP_REFERENCE'
         } | ForEach-Object { $_.Name })
     if ($inherited.Count -gt 0) {
         throw "Environment variable(s) hold other 1Password references that 'op run' would also resolve: $($inherited -join ', '). Unset them for this session and run the command again."
@@ -437,7 +477,7 @@ function Invoke-SopsOp {
     if ($Mode -eq 'Generate') {
         foreach ($spec in $generateSpecs) {
             $name = $spec.Split('=')[0]
-            if ($targetText -notmatch "(?m)^$([regex]::Escape($name))=") {
+            if ($targetText -cnotmatch "(?m)^$([regex]::Escape($name))=") {
                 $missingSentinels += $name
             }
         }
@@ -459,7 +499,7 @@ function Invoke-SopsOp {
             Write-Host "  - $File opens in VS Code via sops as a PLAINTEXT temp file under %TEMP%; close the editor to re-encrypt it."
             Write-Host "  - Changed file: $File (re-encrypted in place)."
             # Static reminder only: the user's VS Code settings are never read or changed.
-            Write-Host '  - Note: VS Code Local History can keep a copy of the plaintext temp file. Make sure workbench.localHistory.exclude covers secret*.sops.env in the settings of the window that opens it: the active profile''s user settings, or the repository workspace settings only if the file opens in that workspace window (see docs/sops-secrets.md).'
+            Write-Host "  - Note: VS Code Local History can keep a copy of the plaintext temp file. Make sure workbench.localHistory.exclude covers $(Split-Path -Leaf $File) in the settings of the window that opens it: the active profile's user settings, or the repository workspace settings only if the file opens in that workspace window (see docs/sops-secrets.md)."
         }
         'Generate' {
             Write-Host "  - Changed file: $File (GENERATE sentinels added for missing variables, random values written encrypted; existing values are preserved)."
@@ -486,12 +526,16 @@ function Invoke-SopsOp {
     $savedBin = $env:SOPS_BIN
     $savedEditor = $env:SOPS_EDITOR
     $savedKeyCmd = $env:SOPS_AGE_KEY_CMD
+    $savedOpRef = $env:SOPS_OP_REFERENCE
 
     Push-Location $RepoRoot
     try {
         [System.IO.File]::WriteAllText($envFile, "SOPS_AGE_KEY=`"$Reference`"`n", (New-Object System.Text.UTF8Encoding($false)))
         $env:SOPS_BIN = $sopsPath
         Remove-Item Env:SOPS_AGE_KEY_CMD -ErrorAction SilentlyContinue
+        # Keep the saved default out of the children's environment so -Reference wins
+        # and the default is never resolved by `op run`.
+        Remove-Item Env:SOPS_OP_REFERENCE -ErrorAction SilentlyContinue
 
         $validate = {
             Invoke-SopsOpStep -Name 'Validate secrets' -EnvFile $envFile -FilePath $bashPath `
@@ -501,7 +545,7 @@ function Invoke-SopsOp {
         switch ($Mode) {
             'Edit' {
                 $env:SOPS_EDITOR = 'code --wait'
-                Invoke-SopsOpStep -Name 'Edit secrets with sops' -EnvFile $envFile -FilePath $sopsPath `
+                Invoke-SopsOpStep -Name 'Edit secrets with sops' -EnvFile $envFile -FilePath $sopsPath -RedactOutput `
                     -ArgumentList @('edit', '--input-type', 'dotenv', '--output-type', 'dotenv', $fileArg)
                 if ($names.Count -gt 0) {
                     & $validate
@@ -545,7 +589,7 @@ function Invoke-SopsOp {
     finally {
         Pop-Location
         Remove-Item -LiteralPath $envFile -Force -ErrorAction SilentlyContinue
-        foreach ($entry in @(@('SOPS_BIN', $savedBin), @('SOPS_EDITOR', $savedEditor), @('SOPS_AGE_KEY_CMD', $savedKeyCmd))) {
+        foreach ($entry in @(@('SOPS_BIN', $savedBin), @('SOPS_EDITOR', $savedEditor), @('SOPS_AGE_KEY_CMD', $savedKeyCmd), @('SOPS_OP_REFERENCE', $savedOpRef))) {
             if ($null -eq $entry[1]) {
                 Remove-Item -LiteralPath "Env:$($entry[0])" -ErrorAction SilentlyContinue
             }

@@ -120,7 +120,21 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
             }
         }
 
-        It "Should use SOPS_OP_REFERENCE when -Reference is omitted" {
+        It "Should use SOPS_OP_REFERENCE when -Reference is omitted and add the op:// scheme" {
+            $env:SOPS_OP_REFERENCE = 'fake-vault/fake-item/fake-field'
+            try {
+                InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                    param($Repo, $Ref)
+                    Invoke-SopsOp -Mode Validate -File 'secret.sops.env' -Variable 'A' -RepoRoot $Repo -Force
+                    $script:Calls[0].EnvContent | Should -Be "SOPS_AGE_KEY=`"$Ref`"`n"
+                }
+            }
+            finally {
+                Remove-Item Env:SOPS_OP_REFERENCE -ErrorAction SilentlyContinue
+            }
+        }
+
+        It "Should still accept a full op:// value in SOPS_OP_REFERENCE" {
             $env:SOPS_OP_REFERENCE = $script:ref
             try {
                 InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
@@ -128,6 +142,28 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
                     Invoke-SopsOp -Mode Validate -File 'secret.sops.env' -Variable 'A' -RepoRoot $Repo -Force
                     $script:Calls[0].EnvContent | Should -Be "SOPS_AGE_KEY=`"$Ref`"`n"
                 }
+            }
+            finally {
+                Remove-Item Env:SOPS_OP_REFERENCE -ErrorAction SilentlyContinue
+            }
+        }
+
+        It "Should let -Reference override a saved default, hide the default from op and restore it" {
+            $env:SOPS_OP_REFERENCE = 'saved-vault/saved-item/saved-field'
+            try {
+                InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                    param($Repo, $Ref)
+                    $script:SeenDefault = 'unset'
+                    Mock Invoke-SopsOpNative {
+                        if ($FilePath -eq 'mise') { return [pscustomobject]@{ ExitCode = 0; Output = 'C:\tools\mise\sops.exe' } }
+                        $script:SeenDefault = $env:SOPS_OP_REFERENCE
+                        [pscustomobject]@{ ExitCode = 0; Output = $null }
+                    }
+                    Invoke-SopsOp -Mode Validate -File 'secret.sops.env' -Variable 'A' -Reference $Ref -RepoRoot $Repo -Force
+                    $script:SeenDefault | Should -BeNullOrEmpty
+                    $script:Calls.Count | Should -Be 0
+                }
+                $env:SOPS_OP_REFERENCE | Should -Be 'saved-vault/saved-item/saved-field'
             }
             finally {
                 Remove-Item Env:SOPS_OP_REFERENCE -ErrorAction SilentlyContinue
@@ -144,7 +180,7 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
                     try { Invoke-SopsOp -Mode Validate -File 'secret.sops.env' -Variable 'A' -RepoRoot $Repo -Force }
                     catch { $err = $_.Exception.Message }
                     $err | Should -Match 'chezmoi init --prompt'
-                    $err | Should -Match 'SetEnvironmentVariable\(''SOPS_OP_REFERENCE''.*<op://vault/item/field>'
+                    $err | Should -Match 'SetEnvironmentVariable\(''SOPS_OP_REFERENCE''.*<vault>/<item>/<field>'
                     $err | Should -Match '-Reference'
                     $script:Calls.Count | Should -Be 0
                 }
@@ -178,8 +214,44 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
             InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
                 param($Repo, $Ref)
                 Invoke-SopsOp -File 'secret.sops.env' -Reference $Ref -RepoRoot $Repo -Force
-                Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -like '*Local History*' }
+                Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -like '*Local History*secret.sops.env*' }
                 Should -Not -Invoke Write-Warning
+            }
+        }
+
+        It "Should name the actual file in the Local History reminder" {
+            Copy-Item -LiteralPath (Join-Path $script:repo.FullName 'secret.sops.env') -Destination (Join-Path $script:repo.FullName 'custom.enc.env')
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                Invoke-SopsOp -File 'custom.enc.env' -Reference $Ref -RepoRoot $Repo -Force
+                Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -like '*Local History*custom.enc.env*' }
+            }
+        }
+
+        It "Should redact sops edit output because it can quote plaintext" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                $script:Redacted = @()
+                Mock Invoke-SopsOpNative {
+                    if ($FilePath -eq 'mise') { return [pscustomobject]@{ ExitCode = 0; Output = 'C:\tools\mise\sops.exe' } }
+                    $script:Redacted += [bool]$RedactOutput
+                    [pscustomobject]@{ ExitCode = 1; Output = $null }
+                }
+                $err = $null
+                try { Invoke-SopsOp -File 'secret.sops.env' -Reference $Ref -RepoRoot $Repo -Force } catch { $err = $_.Exception.Message }
+                $script:Redacted | Should -Be @($true)
+                $err | Should -Match "Step 'Edit secrets with sops' failed"
+            }
+        }
+
+        It "Should hide quoted plaintext in sops parse-error lines" {
+            InModuleScope DotfilesHelpers {
+                $line = 'level=error msg="Press enter to return to the editor, or Ctrl+C to exit." error="invalid dotenv input line: bad LEAKYVALUE\r"'
+                $redacted = ConvertTo-SopsRedactedLine -Line $line
+                $redacted | Should -Not -Match 'LEAKYVALUE'
+                $redacted | Should -Match 'Press enter to return to the editor'
+                (ConvertTo-SopsRedactedLine -Line 'invalid dotenv input line: bad LEAKYVALUE') | Should -Not -Match 'LEAKYVALUE'
+                (ConvertTo-SopsRedactedLine -Line 'plain progress line') | Should -Be 'plain progress line'
             }
         }
 
@@ -188,6 +260,16 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
                 param($Repo, $Ref)
                 Invoke-SopsOp -File 'secret.sops.env' -Variable 'A' -Reference $Ref -RepoRoot $Repo -Force
                 Should -Invoke Get-SopsOpConfirmation -Times 0 -Exactly
+            }
+        }
+
+        It "Should match Generate sentinel names case-sensitively" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                Invoke-SopsOp -Mode Generate -File 'secret.sops.env' -Variable 'existing=32' -Reference $Ref -RepoRoot $Repo -Force
+                $sets = @($script:Calls | Where-Object { $_.Args -contains 'set' })
+                $sets.Count | Should -Be 1
+                $sets[0].Args | Should -Contain '["existing"]'
             }
         }
 

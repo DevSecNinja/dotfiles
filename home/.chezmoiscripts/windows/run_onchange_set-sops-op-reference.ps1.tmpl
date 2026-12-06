@@ -2,6 +2,10 @@
 # Persist the optional per-machine op:// reference of the SOPS Age key as the
 # SOPS_OP_REFERENCE user environment variable, so Invoke-SopsOp (and agents
 # running it) find it in every new session, with or without a profile.
+# The value is stored WITHOUT the op:// scheme on purpose: `op run` resolves every
+# op:// value in its environment, so a raw reference would make unrelated
+# `op run` calls (for example the Copilot SSH token helper) read the Age key.
+# Invoke-SopsOp adds the scheme back.
 # The reference is rendered from the local chezmoi config (sopsOpReference) and
 # is deliberately never printed. This script is rendered empty when the value is
 # not configured, and then nothing is set. See docs/sops-secrets.md.
@@ -9,10 +13,12 @@ $ErrorActionPreference = "Stop"
 
 $reference = '{{ .sopsOpReference | replace "'" "''" }}'
 
-if ($reference -notmatch '^op://\S+$') {
-    Write-Host "[WARN] sopsOpReference in the chezmoi config is not an op:// reference; SOPS_OP_REFERENCE was not set." -ForegroundColor Yellow
+# Same shape the helper accepts (spaces are fine in vault, item and field names).
+if ($reference -notmatch '^op://[^/]+/[^/]+/.+$' -or $reference -match '["$\r\n]') {
+    Write-Host "[WARN] sopsOpReference in the chezmoi config is not a valid op://<vault>/<item>/<field> reference; SOPS_OP_REFERENCE was not set." -ForegroundColor Yellow
     exit 0
 }
+$reference = $reference.Substring('op://'.Length)
 
 if ([Environment]::GetEnvironmentVariable("SOPS_OP_REFERENCE", "User") -ceq $reference) {
     Write-Host "[OK] SOPS_OP_REFERENCE is already set for the user" -ForegroundColor Green

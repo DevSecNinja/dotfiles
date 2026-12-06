@@ -25,8 +25,9 @@ set -gx OP_COPILOT_ENVIRONMENT_ID "{{ .opCopilotEnvironmentId }}"
 # {{ end }}
 
 # {{ if get . "sopsOpReference" }}
-# Optional per-machine op:// reference of the SOPS Age key (see docs/sops-secrets.md).
-set -gx SOPS_OP_REFERENCE '{{ .sopsOpReference | replace "\\" "\\\\" | replace "'" "\\'" }}'
+# Optional per-machine reference of the SOPS Age key, stored without the op://
+# scheme so unrelated `op run` calls do not resolve it (see docs/sops-secrets.md).
+set -gx SOPS_OP_REFERENCE '{{ .sopsOpReference | trimPrefix "op://" | replace "\\" "\\\\" | replace "'" "\\'" }}'
 # {{ end }}
 
 # GitHub CLI - disable telemetry

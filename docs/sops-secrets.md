@@ -77,19 +77,27 @@ with "not present". Instead:
 
 The `op://` reference is never stored in this repository (it is not a secret,
 but the repository is public). Precedence: `-Reference` first, then
-`$env:SOPS_OP_REFERENCE`. Use one of:
+`$env:SOPS_OP_REFERENCE`. The saved default is stored **without** the `op://`
+scheme (`<vault>/<item>/<field>`); the helper adds the scheme back (a full
+`op://...` value is accepted too). Keeping the scheme out of the environment
+matters because `op run` resolves every `op://` value it inherits, so a raw
+reference in a user-level variable would be read by unrelated `op run` calls.
+Use one of:
 
-1. `-Reference 'op://<vault>/<item>/<field>'` for a single call.
-2. `$env:SOPS_OP_REFERENCE = '<reference>'` for the current session.
+1. `-Reference 'op://<vault>/<item>/<field>'` for a single call. It wins over a
+    saved default; the default is hidden from the `op` calls and restored
+    afterwards.
+2. `$env:SOPS_OP_REFERENCE = '<vault>/<item>/<field>'` for the current session.
 3. A saved per-machine default so you never retype it (below).
 
 #### Optional per-machine default (chezmoi)
 
 `chezmoi init` asks once, on interactive runs only, for an optional
-`sopsOpReference`. Leave it empty to skip: nothing is set and nothing breaks.
+`sopsOpReference` (enter the full `op://<vault>/<item>/<field>` reference).
+Leave it empty to skip: nothing is set and nothing breaks.
 The value is stored only in the local chezmoi config
 (`~/.config/chezmoi/chezmoi.yaml`), never in the repository. When set,
-`chezmoi apply` exports it as `SOPS_OP_REFERENCE`:
+`chezmoi apply` exports it, without the `op://` prefix, as `SOPS_OP_REFERENCE`:
 
 - Windows: a user-level environment variable, set by
     `home/.chezmoiscripts/windows/run_onchange_set-sops-op-reference.ps1.tmpl`.
@@ -111,7 +119,7 @@ chezmoi apply
 or set the user variable directly, without chezmoi:
 
 ```powershell
-[Environment]::SetEnvironmentVariable('SOPS_OP_REFERENCE', '<your op:// reference>', 'User')
+[Environment]::SetEnvironmentVariable('SOPS_OP_REFERENCE', '<vault>/<item>/<field>', 'User')
 ```
 
 If neither `-Reference` nor `SOPS_OP_REFERENCE` is available, `Invoke-SopsOp`
@@ -151,8 +159,15 @@ confirmation:
 `op run` resolves every `op://` value in the inherited environment, not only
 the Age key reference. The helper therefore refuses to run when another
 environment variable holds an `op://` reference (it names the variable, never
-the value); unset it for that session first. `SOPS_OP_REFERENCE` is allowed
-when it is the reference in use.
+the value); unset it for that session first. `SOPS_OP_REFERENCE` is exempt: the
+helper removes it from the environment while the `op` calls run and restores it
+afterwards.
+
+Edit mode redacts the details of sops parse errors (`sops edit` quotes the
+offending line of the edited plaintext when it rejects malformed dotenv input),
+so a failure never echoes plaintext. Sops then offers to re-open the editor
+("Press enter to return to the editor, or Ctrl+C to exit"): press Enter after
+fixing the line, or Ctrl+C to stop. Every line must be `KEY=value`.
 
 A failed step is **never retried automatically**. The error contains only the
 step name and exit code; fix the cause and run the command again.
@@ -163,7 +178,8 @@ with `sops.exe` on Windows) and restored afterwards, like `SOPS_BIN` and
 
 ## Keep the plaintext out of VS Code Local History
 
-`sops edit` writes the decrypted file to `%TEMP%\<digits>\secret.sops.env`.
+`sops edit` writes the decrypted file to `%TEMP%\<digits>\<file name>` (for
+example `secret.sops.env`).
 VS Code Local History keeps a copy of edited files under
 `%APPDATA%\Code\User\History\<hash>\`, which would leave plaintext secrets on
 disk after the editor closes.
@@ -189,8 +205,10 @@ in another workspace or an empty window that never loads the repository's
 ```
 
 `Invoke-SopsOp -Mode Edit` prints a static reminder about this in its
-disclosure. It never reads or modifies any `settings.json`, so it cannot tell
-whether the exclusion is in place.
+disclosure, naming the file you are editing. If the file name does not match
+`secret*.sops.env`, adjust the patterns above to cover it. The helper never
+reads or modifies any `settings.json`, so it cannot tell whether the exclusion
+is in place (and cannot require it before editing).
 
 Existing history copies are not removed. Check
 `%APPDATA%\Code\User\History` for old `secret*.sops.env` entries and delete

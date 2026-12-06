@@ -334,6 +334,7 @@ Describe "DotfilesHelpers Module" {
             'Test-GitHubAppPrivateKeyBlock'
             'Test-GitHubAppPrivateKeyDer'
             'Invoke-SopsOpNative'
+            'ConvertTo-SopsRedactedLine'
             'Test-SopsRemovedKey'
             'Get-SopsGitBashPath'
             'Get-SopsOpConfirmation'
