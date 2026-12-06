@@ -228,19 +228,19 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
             }
         }
 
-        It "Should redact sops edit output because it can quote plaintext" {
+        It "Should redact the output of every sops step because it can quote plaintext" {
             InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
                 param($Repo, $Ref)
                 $script:Redacted = @()
                 Mock Invoke-SopsOpNative {
                     if ($FilePath -eq 'mise') { return [pscustomobject]@{ ExitCode = 0; Output = 'C:\tools\mise\sops.exe' } }
                     $script:Redacted += [bool]$RedactOutput
-                    [pscustomobject]@{ ExitCode = 1; Output = $null }
+                    [pscustomobject]@{ ExitCode = 0; Output = $null }
                 }
-                $err = $null
-                try { Invoke-SopsOp -File 'secret.sops.env' -Reference $Ref -RepoRoot $Repo -Force } catch { $err = $_.Exception.Message }
-                $script:Redacted | Should -Be @($true)
-                $err | Should -Match "Step 'Edit secrets with sops' failed"
+                Invoke-SopsOp -Mode Generate -File 'secret.sops.env' -Variable 'EXISTING=32', 'NEW_ONE=32' -Reference $Ref -RepoRoot $Repo -Force
+                Invoke-SopsOp -File 'secret.sops.env' -Variable 'A' -Reference $Ref -RepoRoot $Repo -Force
+                $script:Redacted.Count | Should -Be 5
+                ($script:Redacted | Where-Object { -not $_ }).Count | Should -Be 0
             }
         }
 

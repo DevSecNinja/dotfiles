@@ -64,7 +64,16 @@ function Invoke-SopsOpNative {
     }
 
     if ($RedactOutput) {
-        & $FilePath @ArgumentList 2>&1 | ForEach-Object { ConvertTo-SopsRedactedLine -Line "$_" } | Out-Host
+        # Windows PowerShell 5.1 turns redirected native stderr into a terminating
+        # NativeCommandError under -ErrorAction Stop, which would carry the plaintext
+        # line past the filter. Failure is reported through the exit code instead.
+        $ErrorActionPreference = 'Continue'
+        if ($PSBoundParameters.ContainsKey('InputText')) {
+            $InputText | & $FilePath @ArgumentList 2>&1 | ForEach-Object { ConvertTo-SopsRedactedLine -Line "$_" } | Out-Host
+        }
+        else {
+            & $FilePath @ArgumentList 2>&1 | ForEach-Object { ConvertTo-SopsRedactedLine -Line "$_" } | Out-Host
+        }
     }
     elseif ($PSBoundParameters.ContainsKey('InputText')) {
         if ($Capture) { $output = $InputText | & $FilePath @ArgumentList }
@@ -161,21 +170,17 @@ function Invoke-SopsOpStep {
         [string[]]$ArgumentList = @(),
 
         [Parameter(Mandatory = $false)]
-        [string]$InputText,
-
-        [Parameter(Mandatory = $false)]
-        [switch]$RedactOutput
+        [string]$InputText
     )
 
     Write-Host ">> $Name" -ForegroundColor Cyan
 
+    # Every step redacts: sops quotes malformed dotenv lines, in any mode, when it
+    # loads a file that carries accidentally pasted plaintext.
     $opArgs = @('run', "--env-file=$EnvFile", '--', $FilePath) + $ArgumentList
-    $native = @{ FilePath = 'op'; ArgumentList = $opArgs }
+    $native = @{ FilePath = 'op'; ArgumentList = $opArgs; RedactOutput = $true }
     if ($PSBoundParameters.ContainsKey('InputText')) {
         $native.InputText = $InputText
-    }
-    if ($RedactOutput) {
-        $native.RedactOutput = $true
     }
 
     $result = Invoke-SopsOpNative @native
@@ -545,7 +550,7 @@ function Invoke-SopsOp {
         switch ($Mode) {
             'Edit' {
                 $env:SOPS_EDITOR = 'code --wait'
-                Invoke-SopsOpStep -Name 'Edit secrets with sops' -EnvFile $envFile -FilePath $sopsPath -RedactOutput `
+                Invoke-SopsOpStep -Name 'Edit secrets with sops' -EnvFile $envFile -FilePath $sopsPath `
                     -ArgumentList @('edit', '--input-type', 'dotenv', '--output-type', 'dotenv', $fileArg)
                 if ($names.Count -gt 0) {
                     & $validate

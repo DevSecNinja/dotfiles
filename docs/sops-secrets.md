@@ -163,11 +163,12 @@ the value); unset it for that session first. `SOPS_OP_REFERENCE` is exempt: the
 helper removes it from the environment while the `op` calls run and restores it
 afterwards.
 
-Edit mode redacts the details of sops parse errors (`sops edit` quotes the
-offending line of the edited plaintext when it rejects malformed dotenv input),
-so a failure never echoes plaintext. Sops then offers to re-open the editor
-("Press enter to return to the editor, or Ctrl+C to exit"): press Enter after
-fixing the line, or Ctrl+C to stop. Every line must be `KEY=value`.
+Every sops step (Edit, Generate, Unset and Validate) redacts the details of sops
+parse errors, because sops quotes the offending line when it rejects malformed
+dotenv input, for example plaintext pasted into an encrypted file. A failure
+never echoes it. In Edit mode sops then offers to re-open the editor ("Press
+enter to return to the editor, or Ctrl+C to exit"): press Enter after fixing
+the line, or Ctrl+C to stop. Every line must be `KEY=value`.
 
 A failed step is **never retried automatically**. The error contains only the
 step name and exit code; fix the cause and run the command again.
