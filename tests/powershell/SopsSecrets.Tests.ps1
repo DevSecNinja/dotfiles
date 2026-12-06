@@ -63,6 +63,21 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
         Remove-Item -Recurse -Force $script:repo.FullName -ErrorAction SilentlyContinue
     }
 
+    Context "Native redaction" {
+        It "Should hide a multiline pasted value in real native stderr and keep the exit code" {
+            InModuleScope DotfilesHelpers {
+                $script = '[Console]::Error.WriteLine("Input string LEAKA"); [Console]::Error.WriteLine("LEAKB"); [Console]::Error.WriteLine("LEAKC does not match sops'' data format"); exit 3'
+                $pwshExe = (Get-Process -Id $PID).Path
+                $script:Cap = @()
+                Mock Out-Host { $script:Cap += "$InputObject" }
+                $script:r = Invoke-SopsOpNative -FilePath $pwshExe -ArgumentList @('-NoProfile', '-Command', $script) -RedactOutput
+                ($script:Cap -join "`n") | Should -Not -Match 'LEAK'
+                $script:Cap.Count | Should -BeGreaterThan 0
+                $script:r.ExitCode | Should -Be 3
+            }
+        }
+    }
+
     Context "Normal runs" {
         BeforeEach {
             InModuleScope DotfilesHelpers {
@@ -265,6 +280,22 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
                 $op = ConvertTo-SopsRedactedLine -Line '[ERROR] could not read secret op://FakeVault/FakeItem/field: not found'
                 $op | Should -Not -Match 'FakeVault|FakeItem'
                 $op | Should -Match 'not found'
+            }
+        }
+
+        It "Should hide a multiline pasted value across records and in the native path" {
+            InModuleScope DotfilesHelpers {
+                $state = @{ Hiding = $false }
+                $out = @("Input string LEAKA", 'LEAKB', "LEAKC does not match sops' data format", 'next line') |
+                    ForEach-Object { ConvertTo-SopsRedactedLine -Line $_ -State $state }
+                ($out -join "`n") | Should -Not -Match 'LEAK'
+                $out | Should -Contain 'next line'
+
+                $state = @{ Hiding = $false }
+                $out = @('Input string LEAKA', 'LEAKB', 'level=error msg="Press enter to return to the editor"') |
+                    ForEach-Object { ConvertTo-SopsRedactedLine -Line $_ -State $state }
+                ($out -join "`n") | Should -Not -Match 'LEAK'
+                ($out -join "`n") | Should -Match 'Press enter'
             }
         }
 

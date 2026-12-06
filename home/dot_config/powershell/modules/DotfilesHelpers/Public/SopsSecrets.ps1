@@ -68,11 +68,12 @@ function Invoke-SopsOpNative {
         # NativeCommandError under -ErrorAction Stop, which would carry the plaintext
         # line past the filter. Failure is reported through the exit code instead.
         $ErrorActionPreference = 'Continue'
+        $redactState = @{ Hiding = $false }
         if ($PSBoundParameters.ContainsKey('InputText')) {
-            $InputText | & $FilePath @ArgumentList 2>&1 | ForEach-Object { ConvertTo-SopsRedactedLine -Line "$_" } | Out-Host
+            $InputText | & $FilePath @ArgumentList 2>&1 | ForEach-Object { ConvertTo-SopsRedactedLine -Line "$_" -State $redactState } | Out-Host
         }
         else {
-            & $FilePath @ArgumentList 2>&1 | ForEach-Object { ConvertTo-SopsRedactedLine -Line "$_" } | Out-Host
+            & $FilePath @ArgumentList 2>&1 | ForEach-Object { ConvertTo-SopsRedactedLine -Line "$_" -State $redactState } | Out-Host
         }
     }
     elseif ($PSBoundParameters.ContainsKey('InputText')) {
@@ -91,14 +92,37 @@ function ConvertTo-SopsRedactedLine {
     <#
     .SYNOPSIS
         Hide the quoted plaintext in a sops parse-error line.
+    .PARAMETER State
+        Hashtable kept across the lines of one command. sops prints the pasted
+        value of a data-format error verbatim, so an escaped multiline value
+        arrives as several records; lines between `Input string` and
+        `does not match sops' data format` are dropped.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter(Mandatory = $true)]
         [AllowEmptyString()]
-        [string]$Line
+        [string]$Line,
+
+        [Parameter(Mandatory = $false)]
+        [hashtable]$State = @{}
     )
+
+    if ($State.Hiding) {
+        if ($Line -match "does not match sops' data format") {
+            $State.Hiding = $false
+            return "<hidden> does not match sops' data format"
+        }
+        # A new log record means the quoted value is over; never swallow the prompts.
+        if ($Line -notmatch '^\s*(level=|time=)') { return }
+        $State.Hiding = $false
+    }
+
+    if ($Line -match '(?i)Input string ' -and $Line -notmatch "does not match sops' data format") {
+        $State.Hiding = $true
+        return 'Input string <hidden>'
+    }
 
     $Line = $Line -replace '(?is)\berror=".*$', 'error="<details hidden: may quote plaintext>"'
     $Line = $Line -replace '(?is)invalid dotenv input line:.*$', 'invalid dotenv input line: <hidden>'
