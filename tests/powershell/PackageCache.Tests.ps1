@@ -94,14 +94,27 @@ Describe 'Dev Drive package caches' -Tag Unit {
         Should -Invoke robocopy.exe -Times 0 -Exactly
     }
 
+    It 'rejects a linked destination before creating directories' {
+        Mock Get-Item {
+            [pscustomobject]@{
+                Attributes = [IO.FileAttributes]::Directory
+                Parent = [pscustomobject]@{ Attributes = [IO.FileAttributes]::ReparsePoint; FullName = 'D:\packages' }
+            }
+        } -ParameterFilter { $LiteralPath -like 'D:\packages*' }
+        { Set-DevDrivePackageCache } | Should -Throw '*configure cache through a reparse point*'
+        Should -Invoke New-Item -Times 0 -Exactly
+        Should -Invoke Set-PackageCacheEnvironmentValue -Times 0 -Exactly
+    }
+
     It 'rejects a linked source or parent before prompting' {
         Mock Get-Item {
             [pscustomobject]@{
                 Attributes = [IO.FileAttributes]::Directory
                 Parent = [pscustomobject]@{ Attributes = [IO.FileAttributes]::ReparsePoint; FullName = 'C:\linked' }
             }
-        }
-        { Set-DevDrivePackageCache -Migrate } | Should -Throw '*reparse point*'
+        } -ParameterFilter { $LiteralPath -eq "$env:USERPROFILE\.nuget\packages" }
+        { Set-DevDrivePackageCache -Migrate } | Should -Throw '*migrate cache through a reparse point*'
+        Should -Invoke New-Item -Times 1 -Exactly
         Should -Invoke Read-Host -Times 0 -Exactly
     }
 

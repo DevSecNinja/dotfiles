@@ -11,6 +11,24 @@ function Set-PackageCacheEnvironmentValue {
     }
 }
 
+function Assert-PackageCacheNoReparsePoint {
+    param([string]$Path, [string]$Purpose)
+    # Check the nearest existing item and every parent, so linked paths are
+    # rejected before anything is created or moved through them.
+    $existing = $Path
+    while ($existing -and -not (Test-Path -LiteralPath $existing)) {
+        $existing = Split-Path -Path $existing -Parent
+    }
+    if (-not $existing) { return }
+    $item = Get-Item -LiteralPath $existing -Force -ErrorAction Stop
+    while ($item) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Refusing to $Purpose through a reparse point: $($item.FullName)"
+        }
+        $item = $item.Parent
+    }
+}
+
 function Set-DevDrivePackageCache {
     <#
     .SYNOPSIS
@@ -52,14 +70,8 @@ function Set-DevDrivePackageCache {
             throw "Cache source and destination must not overlap: $sourcePath and $targetPath"
         }
         if (-not $PSCmdlet.ShouldProcess($target, "Configure $($cache.Name) package cache")) { continue }
+        Assert-PackageCacheNoReparsePoint -Path $target -Purpose 'configure cache'
         New-Item -ItemType Directory -Path $target -Force -ErrorAction Stop | Out-Null
-        $parent = Get-Item -LiteralPath $target -Force -ErrorAction Stop
-        while ($parent) {
-            if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-                throw "Refusing to configure cache through a reparse point: $($parent.FullName)"
-            }
-            $parent = $parent.Parent
-        }
         $previous = Get-PackageCacheEnvironmentValue -Name $cache.Name
         if ($previous -ne $target) {
             Set-PackageCacheEnvironmentValue -Name $cache.Name -Value $target -Target User
@@ -73,19 +85,14 @@ function Set-DevDrivePackageCache {
             continue
         }
         if (-not $PSCmdlet.ShouldProcess($cache.Source, "Move cache contents to $target")) { continue }
-        # Never traverse junctions, including junctions in the source's parents.
-        $parent = Get-Item -LiteralPath $cache.Source -Force -ErrorAction Stop
-        while ($parent) {
-            if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-                throw "Refusing to migrate cache through a reparse point: $($parent.FullName)"
-            }
-            $parent = $parent.Parent
-        }
+        Assert-PackageCacheNoReparsePoint -Path $cache.Source -Purpose 'migrate cache'
         if ((Read-Host "Close builds and package managers. Type MOVE to move '$($cache.Source)' to '$target' and remove copied source files") -cne 'MOVE') {
             Write-Information "[SKIP] Retained $($cache.Source)" -InformationAction Continue
             continue
         }
         Get-Command robocopy.exe -ErrorAction Stop | Out-Null
+        # Robocopy exit codes 1-7 indicate success; interpret them explicitly.
+        $PSNativeCommandUseErrorActionPreference = $false
         & robocopy.exe $cache.Source $target /E /MOVE /XJ /XJF /R:0 /W:0 /NFL /NDL /NP
         if ($LASTEXITCODE -ge 8) {
             throw "Cache migration failed (robocopy exit $LASTEXITCODE). Files may remain in both locations; close tools and retry."
