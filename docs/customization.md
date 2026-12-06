@@ -159,6 +159,39 @@ but never blocked.
 | `CHEZMOI_UP_ASSUME_YES=1`        | Switch without asking                                             |
 | `CHEZMOI_UP_ASSUME_NO=1`         | Never switch, even on a TTY                                       |
 
+## Windows Store Python shortcuts
+
+Every Windows `chezmoi apply` checks the current user's
+`%LOCALAPPDATA%\Microsoft\WindowsApps\python.exe` and `python3.exe`. It removes
+only AppExecLink reparse points whose metadata identifies
+`Microsoft.DesktopAppInstaller_8wekyb3d8bbwe`. Ordinary files and aliases owned
+by real Python packages are preserved. No admin rights, PATH edits, registry
+changes, Python installation or removal of other aliases are involved.
+Failures warn but do not stop apply; non-Windows systems skip this step.
+
+This is **best-effort filesystem cleanup**, not a supported API for the
+[Settings toggle](https://learn.microsoft.com/windows/dev-environment/python#frequently-asked-questions).
+Settings may still show the shortcuts as enabled, and Windows or App Installer
+updates may recreate them. The next apply checks again. Unknown reparse layouts
+are preserved with a warning rather than deleted.
+
+Install real Python separately with winget, mise or uv and reopen your terminal.
+Removing the shortcuts does not ensure an interpreter is available on PATH.
+Verify in PowerShell:
+
+```powershell
+Get-Command python | Select-Object CommandType, Source
+python --version
+```
+
+**Revert:** exclude `.chezmoiscripts/windows/run_always_disable-store-python-aliases.ps1`
+in your chezmoi ignore file, or remove the script from your managed source.
+Open Settings > Apps > Advanced app settings > App execution aliases
+(Windows 10: Apps > App execution aliases). Toggle only the **App Installer**
+`python.exe` and `python3.exe` entries Off, then On, to recreate them even if
+Settings already showed On. Reopen the terminal. Do not create replacement
+files manually.
+
 ## System info at shell startup
 
 Both shells print a `fastfetch` banner when you open an interactive session:
