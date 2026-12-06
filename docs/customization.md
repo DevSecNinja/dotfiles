@@ -284,6 +284,35 @@ present, so a fresh machine with a Dev Drive gets `D:\projects` instead of
 The Linux/macOS shell configs (`fish`, `bash`, `zsh`) always use
 `$HOME/projects`; Dev Drive is a Windows-only feature.
 
+## Windows package caches
+
+Chezmoi configures `NUGET_PACKAGES`, `UV_CACHE_DIR`, `npm_config_cache` and
+`PIP_CACHE_DIR` as persistent user environment variables when a Dev Drive exists.
+The first detected drive hosts `packages\<username>\nuget`, `uv`, `npm` and
+`pip`. Detection uses the same fixed ReFS heuristic and `DEV_DRIVE` override
+as the projects folder. Machines without a Dev Drive are unchanged.
+
+The native `run_onchange_35-set-package-caches.ps1` setup creates the directories
+and updates only environment variables. It does not delete existing caches.
+Reapplying is idempotent; after adding a Dev Drive later, run
+`Set-DevDrivePackageCache` explicitly. Restart terminals, IDEs and other
+package-manager hosts so they inherit the new user variables. Command-line
+options can still override them; for uv, pip and npm, configuration files
+cannot override these variables.
+
+To preserve cached downloads and reclaim space, close builds and package managers,
+then run `Set-DevDrivePackageCache -Migrate` in PowerShell. Each default cache
+requires typing `MOVE` before robocopy moves files and removes copied originals.
+Declining leaves that cache intact. Only `.nuget\packages`, `uv\cache`,
+`npm-cache` and `pip\Cache` are considered; NuGet configuration, credentials and
+uv-installed tools are not moved. Custom cache locations are not migrated.
+Junctions and symbolic links are excluded; a linked source or parent is rejected.
+Failures are reported without retries and can leave files in both locations.
+Rerun after resolving locks or disk errors. No elevation is required.
+
+Cargo and Gradle homes include tools and configuration, not just caches.
+They and Maven JVM options are intentionally not changed by this cache-only setup.
+
 ## Windows PATH
 
 On Windows, the setup adds `%OneDrive%\Portable Programs` to the user-scope
