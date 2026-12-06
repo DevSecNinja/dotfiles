@@ -296,8 +296,9 @@ The native `run_onchange_35-set-package-caches.ps1` setup creates the directorie
 and updates only environment variables. It does not delete existing caches.
 Reapplying is idempotent; after adding a Dev Drive later, run
 `Set-DevDrivePackageCache` explicitly. Restart terminals, IDEs and other
-package-manager hosts so they inherit the new user variables. Explicit tool
-configuration or command-line options can still override environment variables.
+package-manager hosts so they inherit the new user variables. Command-line
+options can still override them; for uv, pip and npm, configuration files
+cannot override these variables.
 
 To preserve cached downloads and reclaim space, close builds and package managers,
 then run `Set-DevDrivePackageCache -Migrate` in PowerShell. Each default cache
