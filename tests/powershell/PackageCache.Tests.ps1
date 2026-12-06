@@ -106,6 +106,24 @@ Describe 'Dev Drive package caches' -Tag Unit {
         Should -Invoke Set-PackageCacheEnvironmentValue -Times 0 -Exactly
     }
 
+    It 'rejects missing destinations beneath a linked existing ancestor' {
+        Mock Test-Path { $false } -ParameterFilter { $LiteralPath -like 'D:\packages\*' }
+        Mock Get-Item {
+            [pscustomobject]@{ Attributes = [IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint; FullName = 'D:\packages'; Parent = $null }
+        } -ParameterFilter { $LiteralPath -eq 'D:\packages' }
+        { Set-DevDrivePackageCache } | Should -Throw '*configure cache through a reparse point: D:\packages'
+        Should -Invoke New-Item -Times 0 -Exactly
+        Should -Invoke Set-PackageCacheEnvironmentValue -Times 0 -Exactly
+    }
+
+    It 'treats a default cache path with a trailing separator as the default' {
+        Mock Get-PackageCacheEnvironmentValue { "$env:USERPROFILE\.nuget\packages\" } -ParameterFilter { $Name -eq 'NUGET_PACKAGES' }
+        Mock Read-Host { 'MOVE' }
+        Set-DevDrivePackageCache -Migrate -WarningVariable warnings -WarningAction SilentlyContinue
+        $warnings | Should -BeNullOrEmpty
+        Should -Invoke robocopy.exe -Times 1 -Exactly -ParameterFilter { $Source -eq "$env:USERPROFILE\.nuget\packages" }
+    }
+
     It 'rejects a linked source or parent before prompting' {
         Mock Get-Item {
             [pscustomobject]@{

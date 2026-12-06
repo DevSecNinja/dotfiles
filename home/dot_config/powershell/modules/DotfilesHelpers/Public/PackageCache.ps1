@@ -73,14 +73,19 @@ function Set-DevDrivePackageCache {
         Assert-PackageCacheNoReparsePoint -Path $target -Purpose 'configure cache'
         New-Item -ItemType Directory -Path $target -Force -ErrorAction Stop | Out-Null
         $previous = Get-PackageCacheEnvironmentValue -Name $cache.Name
-        if ($previous -ne $target) {
+        $previousPath = $null
+        if ($previous) {
+            try { $previousPath = [IO.Path]::GetFullPath($previous).TrimEnd('\', '/') }
+            catch { $previousPath = $previous }
+        }
+        if ($previousPath -ne $targetPath) {
             Set-PackageCacheEnvironmentValue -Name $cache.Name -Value $target -Target User
         }
         Set-PackageCacheEnvironmentValue -Name $cache.Name -Value $target -Target Process
         Write-Information "[OK] $($cache.Name)=$target (user and current process)" -InformationAction Continue
 
         if (-not $Migrate -or -not (Test-Path -LiteralPath $cache.Source)) { continue }
-        if ($previous -and $previous -ne $target -and $previous -ne $cache.Source) {
+        if ($previousPath -and $previousPath -ne $targetPath -and $previousPath -ne $sourcePath) {
             Write-Warning "Custom cache '$previous' was not moved. Default cache: $($cache.Source)"
             continue
         }
