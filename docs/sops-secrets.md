@@ -165,8 +165,10 @@ afterwards.
 
 Every sops step (Edit, Generate, Unset and Validate) redacts the details of sops
 parse errors, because sops quotes the offending line when it rejects malformed
-dotenv input, for example plaintext pasted into an encrypted file. A failure
-never echoes it. In Edit mode sops then offers to re-open the editor ("Press
+dotenv input, for example plaintext pasted into an encrypted file (including an
+`Input string ... does not match sops' data format` error). `op://` references
+quoted in 1Password diagnostics are hidden too. A failure
+never echoes them. In Edit mode sops then offers to re-open the editor ("Press
 enter to return to the editor, or Ctrl+C to exit"): press Enter after fixing
 the line, or Ctrl+C to stop. Every line must be `KEY=value`.
 

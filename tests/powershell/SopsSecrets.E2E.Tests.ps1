@@ -276,6 +276,17 @@ Describe 'Invoke-SopsOp end-to-end (real sops, fake op)' -Tag 'E2E' -Skip:$e2eSk
             Assert-E2ENoLeak -Text $result.Output -Extra ($script:Plaintexts + 'pasted-plaintext-leaky2')
         }
 
+        It 'does not print a replaced encrypted value that sops quotes as a data-format error' {
+            $text = Get-Content -LiteralPath $script:SecretFile -Raw
+            $text = $text -replace '(?m)^API_TOKEN=.*$', 'API_TOKEN=pasted-secret-leaky3'
+            [System.IO.File]::WriteAllText($script:SecretFile, $text)
+
+            $result = Invoke-E2ESopsOp @{ Mode = 'Validate'; File = 'secret.sops.env'; Reference = $script:Reference; Variable = @('DOMAINNAME') }
+
+            $result.ExitCode | Should -Not -Be 0
+            $result.Output | Should -Not -Match 'leaky3'
+        }
+
         It 'fails while a GENERATE sentinel is still unresolved' {
             Invoke-E2ESops -Arguments @('set', '--value-stdin', '--input-type', 'dotenv', '--output-type', 'dotenv', $script:SecretFile, (Get-E2ENativeArgument '["PENDING"]')) -InputText '"GENERATE"' | Out-Null
 

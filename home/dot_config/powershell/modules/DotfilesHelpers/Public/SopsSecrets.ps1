@@ -100,8 +100,11 @@ function ConvertTo-SopsRedactedLine {
         [string]$Line
     )
 
-    $Line -replace '(?i)\berror=".*$', 'error="<details hidden: may quote plaintext>"' `
-        -replace '(?i)invalid dotenv input line:.*$', 'invalid dotenv input line: <hidden>'
+    $Line = $Line -replace '(?is)\berror=".*$', 'error="<details hidden: may quote plaintext>"'
+    $Line = $Line -replace '(?is)invalid dotenv input line:.*$', 'invalid dotenv input line: <hidden>'
+    $Line = $Line -replace "(?is)Input string .* does not match sops' data format", 'Input string <hidden> does not match sops'' data format'
+    # 1Password diagnostics can quote the secret reference.
+    $Line -replace '(?i)op://[^\s"'']+', 'op://<hidden>'
 }
 
 function Get-SopsGitBashPath {

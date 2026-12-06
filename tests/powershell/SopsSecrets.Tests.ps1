@@ -255,6 +255,19 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
             }
         }
 
+        It "Should hide pasted values and op references in diagnostics" {
+            InModuleScope DotfilesHelpers {
+                $m = ConvertTo-SopsRedactedLine -Line "Input string pasted-LEAKYVALUE does not match sops' data format"
+                $m | Should -Not -Match 'LEAKYVALUE'
+                $m | Should -Match 'does not match'
+                $multi = "Input string line-one`nLEAKYVALUE2`nrest does not match sops' data format"
+                (ConvertTo-SopsRedactedLine -Line $multi) | Should -Not -Match 'LEAKYVALUE2'
+                $op = ConvertTo-SopsRedactedLine -Line '[ERROR] could not read secret op://FakeVault/FakeItem/field: not found'
+                $op | Should -Not -Match 'FakeVault|FakeItem'
+                $op | Should -Match 'not found'
+            }
+        }
+
         It "Should skip the prompt with -Force" {
             InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
                 param($Repo, $Ref)
