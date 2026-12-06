@@ -42,6 +42,19 @@ function Get-SopsE2ETools {
             }
         }
 
+        # Fall back to the mise data directory in case mise itself is not on PATH.
+        $dataDirs = @($env:MISE_DATA_DIR, $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'mise' }), $(if ($HOME) { Join-Path $HOME '.local/share/mise' })) |
+            Where-Object { $_ }
+        foreach ($dataDir in $dataDirs) {
+            $installDir = Join-Path $dataDir "installs/$MiseTool"
+            if (Test-Path -LiteralPath $installDir) {
+                $found = Get-ChildItem -LiteralPath $installDir -Recurse -File -ErrorAction SilentlyContinue |
+                    Where-Object { $_.BaseName -eq $Name -or $_.BaseName -like "$Name-*" } |
+                    Sort-Object FullName -Descending | Select-Object -First 1
+                if ($found) { return $found.FullName }
+            }
+        }
+
         $cmd = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($cmd) { return $cmd.Source }
         return $null
@@ -77,7 +90,7 @@ function Get-SopsE2ETools {
     if (-not $tools.Bash) { $missing += $(if ($isWin) { 'Git for Windows bash' } else { 'bash' }) }
     if (-not $tools.Git) { $missing += 'git' }
     if ($missing.Count -gt 0) {
-        $tools.Reason = "Missing: $($missing -join ', '). Install sops and age with 'mise install sops age' (pinned in .mise.toml)."
+        $tools.Reason = "Missing: $($missing -join ', '). Install sops and age with 'mise install sops age' (pinned in .mise.toml). (mise on PATH: $([bool](Get-Command mise -ErrorAction SilentlyContinue)); searched: $((@($env:MISE_DATA_DIR, $env:LOCALAPPDATA, $HOME) | Where-Object { $_ }) -join ', '))"
     }
 
     return $tools
