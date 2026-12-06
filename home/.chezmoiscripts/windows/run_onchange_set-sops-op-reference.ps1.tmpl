@@ -1,0 +1,24 @@
+# {{ if and (eq .chezmoi.os "windows") (get . "sopsOpReference") }}
+# Persist the optional per-machine op:// reference of the SOPS Age key as the
+# SOPS_OP_REFERENCE user environment variable, so Invoke-SopsOp (and agents
+# running it) find it in every new session, with or without a profile.
+# The reference is rendered from the local chezmoi config (sopsOpReference) and
+# is deliberately never printed. This script is rendered empty when the value is
+# not configured, and then nothing is set. See docs/sops-secrets.md.
+$ErrorActionPreference = "Stop"
+
+$reference = '{{ .sopsOpReference | replace "'" "''" }}'
+
+if ($reference -notmatch '^op://\S+$') {
+    Write-Host "[WARN] sopsOpReference in the chezmoi config is not an op:// reference; SOPS_OP_REFERENCE was not set." -ForegroundColor Yellow
+    exit 0
+}
+
+if ([Environment]::GetEnvironmentVariable("SOPS_OP_REFERENCE", "User") -ceq $reference) {
+    Write-Host "[OK] SOPS_OP_REFERENCE is already set for the user" -ForegroundColor Green
+    exit 0
+}
+
+[Environment]::SetEnvironmentVariable("SOPS_OP_REFERENCE", $reference, "User")
+Write-Host "[OK] Set the SOPS_OP_REFERENCE user environment variable (open a new terminal to use it)" -ForegroundColor Green
+# {{ end }}

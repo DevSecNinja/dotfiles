@@ -72,10 +72,17 @@ function Get-SopsGitBashPath {
     <#
     .SYNOPSIS
         Find the Git for Windows bash.exe, never the WSL launcher on PATH.
+        On Linux and macOS the bash on PATH is used.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param()
+
+    if ($PSVersionTable.PSEdition -eq 'Core' -and -not $IsWindows) {
+        $bash = Get-Command bash -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($bash) { return $bash.Source }
+        return $null
+    }
 
     $roots = @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Programs' })) |
         Where-Object { $_ }
@@ -164,13 +171,14 @@ function Test-SopsRemovedKey {
         [string[]]$Key
     )
 
-    $stat = Invoke-SopsOpNative -FilePath 'git' -ArgumentList @('diff', '--stat', '--', $File)
+    # --no-ext-diff/--no-textconv: a configured SOPS diff driver would run outside `op run` and fail.
+    $stat = Invoke-SopsOpNative -FilePath 'git' -ArgumentList @('diff', '--no-ext-diff', '--no-textconv', '--stat', '--', $File)
     if ($stat.ExitCode -ne 0) {
         Write-Warning "git diff --stat failed (exit code $($stat.ExitCode)); skipping the removed-key check."
         return $false
     }
 
-    $diff = Invoke-SopsOpNative -FilePath 'git' -ArgumentList @('diff', '-U0', '--', $File) -Capture
+    $diff = Invoke-SopsOpNative -FilePath 'git' -ArgumentList @('diff', '--no-ext-diff', '--no-textconv', '-U0', '--', $File) -Capture
     if ($diff.ExitCode -ne 0) {
         Write-Warning "git diff failed (exit code $($diff.ExitCode)); skipping the removed-key check."
         return $false
@@ -181,9 +189,10 @@ function Test-SopsRemovedKey {
     $ok = $true
     foreach ($name in $Key) {
         $escaped = [regex]::Escape($name)
-        $removed = @($lines | Where-Object { $_ -match "^-$escaped=" }).Count
-        $added = @($lines | Where-Object { $_ -match "^\+$escaped=" }).Count
-        $present = $current -match "(?m)^$escaped="
+        # Key names are case-sensitive: OLD_KEY and old_key are distinct SOPS keys.
+        $removed = @($lines | Where-Object { $_ -cmatch "^-$escaped=" }).Count
+        $added = @($lines | Where-Object { $_ -cmatch "^\+$escaped=" }).Count
+        $present = $current -cmatch "(?m)^$escaped="
         if ($present -or $added -gt 0) {
             Write-Host "[FAIL] $name is still present in $File." -ForegroundColor Red
             $ok = $false
@@ -302,7 +311,12 @@ function Invoke-SopsOp {
         $Reference = $env:SOPS_OP_REFERENCE
     }
     if (-not $Reference) {
-        throw 'No 1Password reference given. Pass -Reference or set SOPS_OP_REFERENCE (op://<vault>/<item>/<field>).'
+        throw ('No 1Password reference is configured for the SOPS Age key. ' +
+            'Ask the user to configure it once on this machine, then open a new terminal: ' +
+            "(1) run 'chezmoi init --prompt' and enter the op://<vault>/<item>/<field> reference when asked " +
+            '(skipping the prompt leaves it unset); or ' +
+            "(2) run: [Environment]::SetEnvironmentVariable('SOPS_OP_REFERENCE', '<op://vault/item/field>', 'User'). " +
+            'For a single call, pass -Reference instead. See docs/sops-secrets.md.')
     }
     if ($Reference -notmatch '^op://[^/]+/[^/]+/.+$' -or $Reference -match '["$\r\n]') {
         throw 'The 1Password reference must look like op://<vault>/<item>/<field> and may not contain quotes, $ or line breaks.'
@@ -350,10 +364,13 @@ function Invoke-SopsOp {
         if ($item -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
             throw "Invalid variable name '$item' in -Remove."
         }
-        if ($names -contains $item) {
+        if ($names -ccontains $item) {
             throw "'$item' is in both -Remove and -Variable; the validator would fail on a removed key."
         }
-        $removeNames += $item
+        # A repeated name would make the second `sops unset` fail after the first removed the key.
+        if ($removeNames -cnotcontains $item) {
+            $removeNames += $item
+        }
     }
 
     $RepoRoot = (Resolve-Path -LiteralPath $RepoRoot -ErrorAction Stop).Path
@@ -366,7 +383,7 @@ function Invoke-SopsOp {
         throw "$File does not look like a SOPS-encrypted dotenv file; refusing to continue."
     }
     foreach ($name in $removeNames) {
-        if ($targetText -notmatch "(?m)^$([regex]::Escape($name))=") {
+        if ($targetText -cnotmatch "(?m)^$([regex]::Escape($name))=") {
             throw "$name is not present in $File; nothing to remove."
         }
     }

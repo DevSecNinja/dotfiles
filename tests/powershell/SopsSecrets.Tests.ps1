@@ -134,6 +134,26 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
             }
         }
 
+        It "Should fail with an actionable message when no reference is configured" {
+            $saved = $env:SOPS_OP_REFERENCE
+            Remove-Item Env:SOPS_OP_REFERENCE -ErrorAction SilentlyContinue
+            try {
+                InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName } {
+                    param($Repo)
+                    $err = $null
+                    try { Invoke-SopsOp -Mode Validate -File 'secret.sops.env' -Variable 'A' -RepoRoot $Repo -Force }
+                    catch { $err = $_.Exception.Message }
+                    $err | Should -Match 'chezmoi init --prompt'
+                    $err | Should -Match 'SetEnvironmentVariable\(''SOPS_OP_REFERENCE''.*<op://vault/item/field>'
+                    $err | Should -Match '-Reference'
+                    $script:Calls.Count | Should -Be 0
+                }
+            }
+            finally {
+                if ($null -ne $saved) { $env:SOPS_OP_REFERENCE = $saved }
+            }
+        }
+
         It "Should never print the reference" {
             InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
                 param($Repo, $Ref)
@@ -294,6 +314,21 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
                 $script:GitDiff = @()
                 { Invoke-SopsOp -Mode Unset -File 'secret.sops.env' -Remove 'OLD_KEY' -ShowDiff -Reference $Ref -RepoRoot $Repo -Force } |
                     Should -Not -Throw
+            }
+        }
+
+        It "Should compare key names case-sensitively and remove a repeated name only once" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                Add-Content -LiteralPath (Join-Path $Repo 'secret.sops.env') -Value 'old_key=ENC[AES256_GCM,data:low]'
+                $script:GitDiff = @('-OLD_KEY=ENC[AES256_GCM,data:def]')
+                Invoke-SopsOp -Mode Unset -File 'secret.sops.env' -Remove 'OLD_KEY', 'OLD_KEY' -Variable 'old_key' -ShowDiff -Reference $Ref -RepoRoot $Repo -Force
+
+                @($script:Calls | Where-Object { $_.Args -contains 'unset' }).Count | Should -Be 1
+                $git = @($script:Calls | Where-Object { $_.Git })
+                $git[0].Git | Should -Contain '--no-textconv'
+                $git[0].Git | Should -Contain '--no-ext-diff'
+                $git[1].Git | Should -Contain '--no-textconv'
             }
         }
 

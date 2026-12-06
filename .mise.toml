@@ -34,6 +34,13 @@ zizmor = "1.32.0"
 "pipx:yamllint" = "1.38.0"
 "pipx:checkov" = "3.4.3"
 
+# SOPS and age power the Invoke-SopsOp end-to-end Pester tests
+# (tests/powershell/SopsSecrets.E2E.Tests.ps1), which use a throwaway age key.
+# renovate: datasource=github-releases depName=getsops/sops
+sops = "3.13.3"
+# renovate: datasource=github-releases depName=FiloSottile/age
+age = "1.3.2"
+
 # Release tooling: cocogitto drives `cog bump`, git-cliff renders CHANGELOG.md
 # and release notes. See cog.toml, cliff.toml, .github/workflows/release.yml.
 cocogitto = "latest"

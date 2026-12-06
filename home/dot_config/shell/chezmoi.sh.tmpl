@@ -24,3 +24,8 @@ export CHEZMOI_IS_WORK="{{ .isWork }}"
 # 1Password Environment ID for the `copilot-ssh` helper (see docs/copilot-cli.md).
 export OP_COPILOT_ENVIRONMENT_ID="{{ .opCopilotEnvironmentId }}"
 # {{ end }}
+
+# {{ if get . "sopsOpReference" }}
+# Optional per-machine op:// reference of the SOPS Age key (see docs/sops-secrets.md).
+export SOPS_OP_REFERENCE='{{ .sopsOpReference | replace "'" "'\\''" }}'
+# {{ end }}

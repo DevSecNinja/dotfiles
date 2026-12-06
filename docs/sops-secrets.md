@@ -59,30 +59,68 @@ and appears only as a removed (`-`) line in the diff, never as an added one.
 The check fails the command otherwise. A key that was never committed has no
 removed line; that is reported as informational.
 
+Key names are matched case-sensitively (`OLD_KEY` and `old_key` are distinct),
+and a name repeated in `-Remove` is removed once. The diff check uses
+`--no-ext-diff --no-textconv`, so it reads the raw encrypted diff and does not
+need the Age key.
+
+If a later step (the validator or the `-ShowDiff` check) fails, the removals
+have already been written to the file, so rerunning the same command fails
+with "not present". Instead:
+
+1. Inspect what was removed: `git diff --stat -- <file>`.
+2. Fix the cause, then retry only the keys that are still present.
+3. If every requested key is already gone, run `-Mode Validate` (with the
+    same `-Variable` list) to re-check the file.
+
 ### Supplying the reference
 
-The `op://` reference is never stored in this repository. Use one of:
+The `op://` reference is never stored in this repository (it is not a secret,
+but the repository is public). Precedence: `-Reference` first, then
+`$env:SOPS_OP_REFERENCE`. Use one of:
 
 1. `-Reference 'op://<vault>/<item>/<field>'` for a single call.
 2. `$env:SOPS_OP_REFERENCE = '<reference>'` for the current session.
-3. A saved default so you never retype it: set it once as a user environment
-    variable, then open a new terminal.
+3. A saved per-machine default so you never retype it (below).
 
-    ```powershell
-    [Environment]::SetEnvironmentVariable('SOPS_OP_REFERENCE', '<your op:// reference>', 'User')
-    ```
+#### Optional per-machine default (chezmoi)
 
-    The reference is only a pointer to the Age key, not the key itself, but
-    keep it out of shared profiles and repositories.
+`chezmoi init` asks once, on interactive runs only, for an optional
+`sopsOpReference`. Leave it empty to skip: nothing is set and nothing breaks.
+The value is stored only in the local chezmoi config
+(`~/.config/chezmoi/chezmoi.yaml`), never in the repository. When set,
+`chezmoi apply` exports it as `SOPS_OP_REFERENCE`:
 
-Set the reference once per session instead of passing it every time:
+- Windows: a user-level environment variable, set by
+    `home/.chezmoiscripts/windows/run_onchange_set-sops-op-reference.ps1.tmpl`.
+    Open a new terminal afterwards.
+- Linux/macOS/WSL: `export` in `~/.config/shell/chezmoi.sh` (bash/zsh) and
+    `set -gx` in `~/.config/fish/conf.d/chezmoi.fish`.
+
+Non-interactive runs (CI, Codespaces, no TTY) never prompt; they reuse an
+existing value or leave it empty.
+
+To configure it on a machine that does not have it yet, either:
 
 ```powershell
-$env:SOPS_OP_REFERENCE = '<your op:// reference>'
+# Re-ask the prompt (previous answers are kept), then apply
+chezmoi init --prompt
+chezmoi apply
 ```
 
-The reference is never hardcoded in this repo, and the helper never prints it,
-the Age key or any decrypted value.
+or set the user variable directly, without chezmoi:
+
+```powershell
+[Environment]::SetEnvironmentVariable('SOPS_OP_REFERENCE', '<your op:// reference>', 'User')
+```
+
+If neither `-Reference` nor `SOPS_OP_REFERENCE` is available, `Invoke-SopsOp`
+stops before touching 1Password with a message that spells out both options.
+When working with an agent on a machine that is not set up yet, the agent
+should relay that message and ask you to configure it once; from then on the
+default is used automatically in new terminals.
+
+The helper never prints the reference, the Age key or any decrypted value.
 
 ### Repository requirements
 
@@ -158,11 +196,32 @@ Existing history copies are not removed. Check
 `%APPDATA%\Code\User\History` for old `secret*.sops.env` entries and delete
 them yourself.
 
+## Testing
+
+Unit tests (`tests/powershell/SopsSecrets.Tests.ps1`) mock the native calls.
+End-to-end tests (`tests/powershell/SopsSecrets.E2E.Tests.ps1`, tag `E2E`) run
+the real `sops` and `age` with a throwaway Age key and a throwaway git
+repository. 1Password has no official mock, so a stub `op` fakes only
+`op run --env-file F -- cmd` (resolving the fake reference to the throwaway
+key) and fails on any other subcommand. They cover Edit (with an editor
+stub), Generate, Unset and Validate, including the real `sops set` and
+`sops unset` index syntax, and check that no plaintext is left in `TEMP` and
+that neither the key nor the reference is printed.
+
+`sops` and `age` are pinned in `.mise.toml` (`mise install`). Without them the
+E2E tests skip with a reason; set `SOPS_E2E_REQUIRED=1` to fail instead (CI
+does). Run them locally with:
+
+```powershell
+.\tests\powershell\Invoke-PesterTests.ps1 -Tag E2E
+```
+
 ## Troubleshooting
 
-| Symptom                                           | Fix                                                              |
-| ------------------------------------------------- | ---------------------------------------------------------------- |
-| `Could not resolve sops with 'mise which sops'`   | Run `mise install` in the target repository.                     |
-| `Git Bash ... was not found`                      | Install Git for Windows.                                         |
-| `does not look like a SOPS-encrypted dotenv file` | The file has no `sops_version=` line; check the path.            |
-| Step failed with exit code N                      | Read the message above it, fix the cause, run the command again. |
+| Symptom                                           | Fix                                                                    |
+| ------------------------------------------------- | ---------------------------------------------------------------------- |
+| `No 1Password reference is configured ...`        | Run `chezmoi init --prompt` and `chezmoi apply`, or pass `-Reference`. |
+| `Could not resolve sops with 'mise which sops'`   | Run `mise install` in the target repository.                           |
+| `Git Bash ... was not found`                      | Install Git for Windows.                                               |
+| `does not look like a SOPS-encrypted dotenv file` | The file has no `sops_version=` line; check the path.                  |
+| Step failed with exit code N                      | Read the message above it, fix the cause, run the command again.       |
