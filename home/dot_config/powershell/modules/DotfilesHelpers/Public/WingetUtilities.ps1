@@ -234,7 +234,7 @@ function Get-WingetVersionPublishedDate {
         [string]$Version
     )
 
-    $path = "$(Get-WingetManifestPath -PackageId $PackageId)/$Version"
+    $path = [uri]::EscapeDataString("$(Get-WingetManifestPath -PackageId $PackageId)/$Version")
     $commits = @(Invoke-WingetPkgsApi -Endpoint "repos/microsoft/winget-pkgs/commits?sha=master&path=$path&per_page=100" | Where-Object { $_ })
     # A full page may be truncated, so its last commit is not provably the oldest.
     if ($commits.Count -eq 0 -or $commits.Count -ge 100) {
@@ -253,7 +253,8 @@ function Get-WingetVersionPublishedDate {
 }
 
 function Format-WingetAge {
-    # Private helper: '3 days old', '5 hours old' or 'under an hour old'.
+    # Private helper: '3 days old', '5 hours old' or 'under an hour old'; $null
+    # when Published is implausibly far in the future.
     [CmdletBinding()]
     [OutputType([string])]
     param(
@@ -265,6 +266,9 @@ function Format-WingetAge {
     )
 
     $age = $Now.ToUniversalTime() - $Published.ToUniversalTime()
+    if ($age.TotalHours -le -1) {
+        return $null
+    }
     if ($age.TotalDays -ge 1) {
         $days = [int][math]::Floor($age.TotalDays)
         return $(if ($days -eq 1) { '1 day old' } else { "$days days old" })
@@ -365,7 +369,8 @@ function Get-WingetSoakPlan {
                     try {
                         $published = Get-WingetVersionPublishedDate -PackageId $package.Id -Version $newest
                         if ($published) {
-                            $newestNote += ", $(Format-WingetAge -Published $published -Now (Get-Date))"
+                            $age = Format-WingetAge -Published $published -Now (Get-Date)
+                            if ($age) { $newestNote += ", $age" }
                         }
                     }
                     catch {

@@ -229,6 +229,13 @@ Describe "Winget Soak" -Tag "Unit" {
                 Select-WingetSoakTarget -Package $Pkg -SoakedVersions @('0.9.0', '1.0.0') | Should -BeNullOrEmpty
             }
         }
+
+        It "omits the age when the published date is in the future" {
+            InModuleScope DotfilesHelpers -Parameters @{ Now = $script:FixedNow } {
+                Format-WingetAge -Published $Now.AddHours(3) -Now $Now | Should -BeNullOrEmpty
+                Format-WingetAge -Published $Now.AddMinutes(5) -Now $Now | Should -Be 'under an hour old'
+            }
+        }
     }
 
     Context "GitHub API transport" {
@@ -352,7 +359,7 @@ Describe "Winget Soak" -Tag "Unit" {
 
             ($script:hostOutput -join "`n") | Should -Match "Too\.Fresh\s+no update is 7\+ days old yet \(newest: 2\.1\.0, $Expected\)"
             Should -Invoke Invoke-WingetPkgsApi -ModuleName DotfilesHelpers -Times 1 -Exactly -ParameterFilter { $Endpoint -like '*path=*' }
-            Should -Invoke Invoke-WingetPkgsApi -ModuleName DotfilesHelpers -Times 1 -Exactly -ParameterFilter { $Endpoint -like '*path=manifests/t/Too/Fresh/2.1.0&*' }
+            Should -Invoke Invoke-WingetPkgsApi -ModuleName DotfilesHelpers -Times 1 -Exactly -ParameterFilter { $Endpoint -like '*path=manifests%2Ft%2FToo%2FFresh%2F2.1.0&*' }
         }
 
         It "keeps the skip reason unchanged and silent when the age lookup fails" {
