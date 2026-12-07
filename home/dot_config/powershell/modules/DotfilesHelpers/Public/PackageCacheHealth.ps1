@@ -368,27 +368,27 @@ function Test-DevDrivePackageCache {
     }
 
     $statePath = Get-PackageCacheStatePath
-    $stateLock = $null
-    if ($statePath) {
-        [void][IO.Directory]::CreateDirectory((Split-Path -Path $statePath -Parent))
-        try {
-            $stateLock = [IO.File]::Open("$statePath.lock", [IO.FileMode]::OpenOrCreate,
-                [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    if (-not $statePath) {
+        throw 'LOCALAPPDATA is not set; the package-cache health check cannot run without a state lock.'
+    }
+    [void][IO.Directory]::CreateDirectory((Split-Path -Path $statePath -Parent))
+    try {
+        $stateLock = [IO.File]::Open("$statePath.lock", [IO.FileMode]::OpenOrCreate,
+            [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    }
+    catch [IO.IOException] {
+        if (($_.Exception.HResult -band 0xffff) -notin @(32, 33)) { throw }
+        if ($ApplyCheck) {
+            return @(Get-PackageCacheManagerName | ForEach-Object {
+                [pscustomobject]@{ Manager = $_; RunStatus = 'Busy' }
+            })
         }
-        catch [IO.IOException] {
-            if (($_.Exception.HResult -band 0xffff) -notin @(32, 33)) { throw }
-            if ($ApplyCheck) {
-                return @(Get-PackageCacheManagerName | ForEach-Object {
-                    [pscustomobject]@{ Manager = $_; RunStatus = 'Busy' }
-                })
-            }
-            throw 'Another package-cache health check is already running. Retry after it completes.'
-        }
+        throw 'Another package-cache health check is already running. Retry after it completes.'
     }
     try {
         Invoke-PackageCacheHealthCheck @PSBoundParameters -StateLock $stateLock
     }
     finally {
-        if ($stateLock) { $stateLock.Dispose() }
+        $stateLock.Dispose()
     }
 }

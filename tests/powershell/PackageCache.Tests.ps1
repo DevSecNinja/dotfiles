@@ -194,6 +194,21 @@ Describe 'Dev Drive package caches' -Tag Unit {
             $disabled[0].RunStatus | Should -Be 'Disabled'
         }
 
+        It 'refuses to run an unlocked check when LOCALAPPDATA is missing or blank' -TestCases @(
+            @{ Value = $null }
+            @{ Value = '   ' }
+        ) {
+            param($Value)
+            $env:LOCALAPPDATA = $Value
+            Mock Invoke-PackageCacheHealthCheck { throw 'An unlocked check ran.' }
+
+            { Test-DevDrivePackageCache } | Should -Throw '*LOCALAPPDATA*'
+            { Test-DevDrivePackageCache -Quick -ApplyCheck } | Should -Throw '*LOCALAPPDATA*'
+            $disabled = @(Test-DevDrivePackageCache -Quick -ApplyCheck -IntervalHours 0)
+            $disabled[0].RunStatus | Should -Be 'Disabled'
+            Should -Invoke Invoke-PackageCacheHealthCheck -Times 0 -Exactly
+        }
+
         It 'skips an apply check and rejects an on-demand check when another check is running' {
             $path = Get-PackageCacheStatePath
             [void][IO.Directory]::CreateDirectory((Split-Path -Path $path -Parent))
@@ -1350,12 +1365,15 @@ Downloading packaging-24.2-py3-none-any.whl (65 kB)
 
         It 'bounds output reads when an exited command leaves a child holding the pipes' {
             $childPidPath = Join-Path $script:HealthTestRoot 'pipe-child-process-id.txt'
+            $parentExitPath = Join-Path $script:HealthTestRoot 'pipe-parent-exiting.txt'
             $quotedChildPidPath = $childPidPath.Replace("'", "''")
             $command = @"
 @echo off
-start "" /b powershell.exe -NoProfile -Command "`$PID | Set-Content -LiteralPath '$quotedChildPidPath'; Start-Sleep -Seconds 30"
+start "" /b powershell.exe -NoProfile -NonInteractive -Command "`$PID | Set-Content -LiteralPath '$quotedChildPidPath'; Start-Sleep -Seconds 30"
 :wait
 if not exist "$childPidPath" goto wait
+powershell.exe -NoProfile -NonInteractive -Command "Start-Sleep -Seconds 5"
+echo ready > "$parentExitPath"
 exit /b 0
 "@
             $scriptPath = Join-Path $script:HealthTestRoot 'leave-pipes-open.cmd'
@@ -1366,13 +1384,14 @@ exit /b 0
             try {
                 try {
                     $result = Invoke-PackageCacheProcess -FilePath $scriptPath -Arguments @() `
-                        -WorkingDirectory $script:HealthTestRoot -TimeoutSeconds 6
+                        -WorkingDirectory $script:HealthTestRoot -TimeoutSeconds 10
                 }
                 catch { $failure = $_ }
                 $timer.Stop()
 
                 $childPidPath | Should -Exist
-                $timer.Elapsed.TotalSeconds | Should -BeLessThan 15
+                $parentExitPath | Should -Exist
+                $timer.Elapsed.TotalSeconds | Should -BeLessThan 13.5
                 if ($failure) { $failure.Exception.Message | Should -Match 'output streams timed out' }
                 else {
                     $result.TimedOut | Should -BeTrue
@@ -1429,6 +1448,59 @@ exit /b 0
                 @($warnings | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }).Count |
                     Should -Be 1
                 "$($warnings[0])" | Should -Match 'DOTFILES_PACKAGE_CACHE_CHECK_INTERVAL_HOURS must be an integer from 0 to 8760\.'
+            }
+            finally {
+                $env:CHEZMOI_SOURCE_DIR = $originalSource
+                $env:DOTFILES_PACKAGE_CACHE_CHECK_INTERVAL_HOURS = $originalInterval
+                $ErrorActionPreference = $originalErrorAction
+            }
+        }
+
+        It 'keeps the chezmoi apply check warning-only when its state lock is unavailable' {
+            $originalSource = $env:CHEZMOI_SOURCE_DIR
+            $originalInterval = $env:DOTFILES_PACKAGE_CACHE_CHECK_INTERVAL_HOURS
+            $originalErrorAction = $ErrorActionPreference
+            try {
+                $env:CHEZMOI_SOURCE_DIR = Join-Path $script:HealthRepo 'home'
+                $env:DOTFILES_PACKAGE_CACHE_CHECK_INTERVAL_HOURS = '24'
+                $env:LOCALAPPDATA = $null
+                $scriptPath = Join-Path $script:HealthRepo 'home\.chezmoiscripts\windows\run_always_36-check-package-caches.ps1'
+
+                $warnings = [Collections.Generic.List[object]]::new()
+                { @(. $scriptPath 3>&1) | ForEach-Object { $warnings.Add($_) } } | Should -Not -Throw
+                @($warnings | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }).Count |
+                    Should -Be 1
+                "$($warnings[0])" | Should -Match 'LOCALAPPDATA is not set'
+            }
+            finally {
+                $env:CHEZMOI_SOURCE_DIR = $originalSource
+                $env:DOTFILES_PACKAGE_CACHE_CHECK_INTERVAL_HOURS = $originalInterval
+                $ErrorActionPreference = $originalErrorAction
+            }
+        }
+
+        It 'reports an incomplete scan alongside other apply-time warnings' {
+            $originalSource = $env:CHEZMOI_SOURCE_DIR
+            $originalInterval = $env:DOTFILES_PACKAGE_CACHE_CHECK_INTERVAL_HOURS
+            $originalErrorAction = $ErrorActionPreference
+            try {
+                $env:CHEZMOI_SOURCE_DIR = Join-Path $script:HealthRepo 'home'
+                $env:DOTFILES_PACKAGE_CACHE_CHECK_INTERVAL_HOURS = '24'
+                [Environment]::SetEnvironmentVariable('NUGET_PACKAGES', 'C:\unexpected-cache', 'Process')
+                Mock Get-PackageCacheSnapshot {
+                    [pscustomobject]@{
+                        Exists = $true; Complete = $false; PathUnsafe = $false
+                        Files = @{}; Errors = @(); EntryCount = 1
+                    }
+                }
+                $scriptPath = Join-Path $script:HealthRepo 'home\.chezmoiscripts\windows\run_always_36-check-package-caches.ps1'
+
+                $warnings = @(. $scriptPath 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] })
+                $nugetWarning = @($warnings | Where-Object { "$_" -match 'NuGet package-cache check' })
+
+                $nugetWarning.Count | Should -Be 1
+                "$($nugetWarning[0])" | Should -Match 'Process NUGET_PACKAGES'
+                "$($nugetWarning[0])" | Should -Match 'bounded scan was incomplete'
             }
             finally {
                 $env:CHEZMOI_SOURCE_DIR = $originalSource

@@ -311,6 +311,8 @@ next complete scan only establishes it and cannot report previously unseen
 files as new growth. Changes to files observed in both scans can still be reported.
 Only one check runs at a time. An apply skips with a warning if another check
 is running; an on-demand check reports an error so it can be retried.
+If `LOCALAPPDATA` is missing, the check cannot take its state lock and fails
+without running; chezmoi warns and continues.
 Changing the selected cache path also establishes a fresh baseline rather than
 reusing activity from the previous drive.
 The check does not follow reparse points in cache roots, their ancestors, or

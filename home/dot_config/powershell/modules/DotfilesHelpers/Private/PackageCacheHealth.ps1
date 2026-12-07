@@ -60,7 +60,7 @@ function ConvertTo-PackageCacheUtcDateTime {
 }
 
 function Get-PackageCacheStatePath {
-    if (-not $env:LOCALAPPDATA) { return $null }
+    if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) { return $null }
     Join-Path (Join-Path $env:LOCALAPPDATA 'dotfiles') 'package-cache-health.json'
 }
 

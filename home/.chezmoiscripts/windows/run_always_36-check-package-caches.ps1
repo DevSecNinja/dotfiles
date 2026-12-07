@@ -35,9 +35,12 @@ try {
             }
             continue
         }
-        if ($result.Messages.Count -gt 0 -or $result.ScanStatus -eq 'Incomplete') {
-            $detail = if ($result.Messages.Count -gt 0) { $result.Messages -join ' ' } else { 'The bounded scan was incomplete.' }
-            Write-Warning "$($result.Manager) package-cache check: $detail"
+        $details = @($result.Messages)
+        if ($result.ScanStatus -eq 'Incomplete') {
+            $details += 'The bounded scan was incomplete.'
+        }
+        if ($details.Count -gt 0) {
+            Write-Warning "$($result.Manager) package-cache check: $($details -join ' ')"
         }
     }
 }
