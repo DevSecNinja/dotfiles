@@ -23,6 +23,12 @@ try {
 
     $results = @(Test-DevDrivePackageCache -Quick -ApplyCheck -IntervalHours $intervalHours)
     foreach ($result in $results) {
+        if ($result.RunStatus -eq 'Busy') {
+            if ($result.Manager -eq 'NuGet') {
+                Write-Warning 'Package-cache check skipped because another package-cache health check is already running.'
+            }
+            continue
+        }
         if ($result.RunStatus -in @('Disabled', 'Throttled', 'NoDevDrive')) {
             if ($result.Manager -eq 'NuGet') {
                 Write-Information "Package-cache check: $($result.RunStatus)." -InformationAction Continue

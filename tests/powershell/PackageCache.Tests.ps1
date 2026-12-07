@@ -194,6 +194,117 @@ Describe 'Dev Drive package caches' -Tag Unit {
             $disabled[0].RunStatus | Should -Be 'Disabled'
         }
 
+        It 'skips an apply check and rejects an on-demand check when another check is running' {
+            $path = Get-PackageCacheStatePath
+            [void][IO.Directory]::CreateDirectory((Split-Path -Path $path -Parent))
+            $lock = [IO.File]::Open("$path.lock", [IO.FileMode]::OpenOrCreate,
+                [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+            try {
+                $apply = @(Test-DevDrivePackageCache -Quick -ApplyCheck)
+                $apply.Count | Should -Be 4
+                @($apply | Where-Object { $_.RunStatus -eq 'Busy' }).Count | Should -Be 4
+                { Test-DevDrivePackageCache } | Should -Throw '*another package-cache health check is already running*'
+            }
+            finally { $lock.Dispose() }
+        }
+
+        It 'warns but does not fail a chezmoi apply when another check is running' {
+            $path = Get-PackageCacheStatePath
+            [void][IO.Directory]::CreateDirectory((Split-Path -Path $path -Parent))
+            $lock = [IO.File]::Open("$path.lock", [IO.FileMode]::OpenOrCreate,
+                [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+            $originalSource = $env:CHEZMOI_SOURCE_DIR
+            $originalInterval = $env:DOTFILES_PACKAGE_CACHE_CHECK_INTERVAL_HOURS
+            $originalErrorAction = $ErrorActionPreference
+            try {
+                $env:CHEZMOI_SOURCE_DIR = Join-Path $script:HealthRepo 'home'
+                $env:DOTFILES_PACKAGE_CACHE_CHECK_INTERVAL_HOURS = '24'
+                $scriptPath = Join-Path $script:HealthRepo 'home\.chezmoiscripts\windows\run_always_36-check-package-caches.ps1'
+                $warnings = @(. $scriptPath 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] })
+                $warnings.Count | Should -Be 1
+                "$($warnings[0])" | Should -Match 'another package-cache health check is already running'
+            }
+            finally {
+                $lock.Dispose()
+                $env:CHEZMOI_SOURCE_DIR = $originalSource
+                $env:DOTFILES_PACKAGE_CACHE_CHECK_INTERVAL_HOURS = $originalInterval
+                $ErrorActionPreference = $originalErrorAction
+            }
+        }
+
+        It 'does not attribute a running full probe to an overlapping apply check' {
+            $cache = $script:Definitions[0]
+            [void][IO.Directory]::CreateDirectory($cache.TargetPath)
+            $file = Join-Path $cache.TargetPath 'probe-entry'
+            Set-Content -LiteralPath $file -Value 'old'
+            [IO.File]::SetLastWriteTimeUtc($file, [datetime]::UtcNow.AddDays(-45))
+            $baseline = @(Test-DevDrivePackageCache -Quick)
+            $ready = Join-Path $script:HealthTestRoot 'probe-ready'
+            $release = Join-Path $script:HealthTestRoot 'probe-release'
+            $public = (Join-Path $script:HealthRepo 'home\dot_config\powershell\modules\DotfilesHelpers\Public').Replace("'", "''")
+            $root = $script:TestDriveRoot.Replace("'", "''")
+            $quotedReady = $ready.Replace("'", "''")
+            $quotedRelease = $release.Replace("'", "''")
+            $childScript = @"
+`$ErrorActionPreference = 'Stop'
+. (Join-Path '$public' 'DevDrive.ps1')
+. (Join-Path '$public' 'PackageCache.ps1')
+. (Join-Path '$public' 'PackageCacheHealth.ps1')
+function Get-DevDrivePath { @('$root') }
+function Get-PackageCacheEnvironmentValue { param(`$Name) [Environment]::GetEnvironmentVariable(`$Name, 'Process') }
+function Get-PackageCacheManagerExecutable { param(`$Manager) [pscustomobject]@{ Source = 'mock-manager.exe' } }
+function Get-PackageCacheEffectivePath {
+    param(`$Manager, `$Executable, `$WorkingDirectory)
+    `$variable = switch (`$Manager) {
+        'NuGet' { 'NUGET_PACKAGES' }
+        'uv' { 'UV_CACHE_DIR' }
+        'npm' { 'npm_config_cache' }
+        'pip' { 'PIP_CACHE_DIR' }
+    }
+    [pscustomobject]@{ Path = [Environment]::GetEnvironmentVariable(`$variable, 'Process'); Status = 'Queried' }
+}
+function Invoke-PackageCacheFunctionalProbe {
+    param(`$Manager, `$Executable, `$TargetPath, `$WorkingDirectory)
+    if (`$Manager -eq 'NuGet') {
+        Set-Content -LiteralPath (Join-Path `$TargetPath 'probe-entry') -Value 'probe-write'
+        [IO.File]::WriteAllText('$quotedReady', 'ready')
+        `$timer = [Diagnostics.Stopwatch]::StartNew()
+        while (-not [IO.File]::Exists('$quotedRelease') -and `$timer.ElapsedMilliseconds -lt 20000) {
+            Start-Sleep -Milliseconds 50
+        }
+        if (-not [IO.File]::Exists('$quotedRelease')) { throw 'Probe release timed out.' }
+    }
+    [pscustomobject]@{ Status = 'Passed'; CommandStatus = 'Passed'; CacheEvidenceStatus = 'Verified' }
+}
+Test-DevDrivePackageCache -BudgetMilliseconds 8000 -EntryLimit 100 | Out-Null
+"@
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childScript))
+            $shell = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+            $child = Start-Process -FilePath $shell -NoNewWindow -ArgumentList @('-NoProfile', '-NonInteractive',
+                '-EncodedCommand', $encoded) -PassThru -RedirectStandardOutput (Join-Path $script:HealthTestRoot 'probe-run.out') `
+                -RedirectStandardError (Join-Path $script:HealthTestRoot 'probe-run.err')
+            try {
+                $timer = [Diagnostics.Stopwatch]::StartNew()
+                while (-not [IO.File]::Exists($ready) -and $timer.ElapsedMilliseconds -lt 15000) {
+                    Start-Sleep -Milliseconds 50
+                }
+                [IO.File]::Exists($ready) | Should -BeTrue
+                $apply = @(Test-DevDrivePackageCache -Quick -ApplyCheck)
+                $apply[0].RunStatus | Should -Be 'Busy'
+                [IO.File]::WriteAllText($release, 'continue')
+                $child.WaitForExit(30000) | Should -BeTrue
+                $child.ExitCode | Should -Be 0
+
+                $after = @(Test-DevDrivePackageCache -Quick)
+                $after[0].DriveLastActivityUtc | Should -Be $baseline[0].DriveLastActivityUtc
+                $after[0].DriveProbeLastActivityUtc | Should -Not -BeNullOrEmpty
+                $after[0].DriveActivityStatus | Should -Be 'InactiveProbeWritesObserved'
+            }
+            finally {
+                if (-not $child.HasExited) { Stop-Process -Id $child.Id -Force }
+            }
+        }
+
         It 'preserves a newer apply timestamp when a stale check saves its state' {
             $path = Join-Path $env:LOCALAPPDATA 'dotfiles\package-cache-health.json'
             $newer = [datetime]::UtcNow
@@ -229,7 +340,7 @@ Write-PackageCacheState -Path '$quotedPath' -State `$state
             $child = $null
             try {
                 $shell = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
-                $child = Start-Process -FilePath $shell -ArgumentList @('-NoProfile', '-NonInteractive',
+                $child = Start-Process -FilePath $shell -NoNewWindow -ArgumentList @('-NoProfile', '-NonInteractive',
                     '-EncodedCommand', $encoded) -PassThru -RedirectStandardOutput (Join-Path $script:HealthTestRoot 'state-writer.out') `
                     -RedirectStandardError (Join-Path $script:HealthTestRoot 'state-writer.err')
                 $timer = [Diagnostics.Stopwatch]::StartNew()

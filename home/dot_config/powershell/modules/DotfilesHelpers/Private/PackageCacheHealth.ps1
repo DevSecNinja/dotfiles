@@ -85,12 +85,13 @@ function Read-PackageCacheState {
 }
 
 function Write-PackageCacheState {
-    param([string]$Path, [hashtable]$State)
+    param([string]$Path, [hashtable]$State, [IO.FileStream]$StateLock)
     if (-not $Path) { throw 'LOCALAPPDATA is not set; the package-cache health baseline cannot be stored.' }
     $directory = Split-Path -Path $Path -Parent
     [void][IO.Directory]::CreateDirectory($directory)
     $temporaryPath = "$Path.$([guid]::NewGuid().ToString('N')).tmp"
-    $lock = $null
+    $lock = $StateLock
+    $ownsLock = $null -eq $StateLock
     $timer = [Diagnostics.Stopwatch]::StartNew()
     try {
         while (-not $lock) {
@@ -122,7 +123,7 @@ function Write-PackageCacheState {
         Move-Item -LiteralPath $temporaryPath -Destination $Path -Force -ErrorAction Stop
     }
     finally {
-        if ($lock) { $lock.Dispose() }
+        if ($ownsLock -and $lock) { $lock.Dispose() }
         if (Test-Path -LiteralPath $temporaryPath) {
             Remove-Item -LiteralPath $temporaryPath -Force -ErrorAction SilentlyContinue
         }

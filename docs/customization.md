@@ -307,9 +307,10 @@ and reports old-cache files that changed since their previous observation. Its
 state is stored in `%LOCALAPPDATA%\dotfiles\package-cache-health.json`, with a
 companion `.lock` file, outside the managed dotfiles. A complete scan establishes
 the comparison baseline. An incomplete first scan is not treated as one, so the
-next complete scan only
-establishes it and cannot report previously unseen files as new growth. Changes
-to files observed in both scans can still be reported.
+next complete scan only establishes it and cannot report previously unseen
+files as new growth. Changes to files observed in both scans can still be reported.
+Only one check runs at a time. An apply skips with a warning if another check
+is running; an on-demand check reports an error so it can be retried.
 Changing the selected cache path also establishes a fresh baseline rather than
 reusing activity from the previous drive.
 Partial scans report recent writes they observed, but report activity as unknown

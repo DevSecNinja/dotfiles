@@ -1,18 +1,6 @@
 . (Join-Path $PSScriptRoot '..\Private\PackageCacheHealth.ps1')
 
-function Test-DevDrivePackageCache {
-    <#
-    .SYNOPSIS
-        Checks Windows package-cache configuration, activity and functionality.
-    .DESCRIPTION
-        The default full check queries installed managers and performs bounded,
-        no-install package probes. Use -Quick for a filesystem-only check.
-        -ApplyCheck enables the daily throttle used by chezmoi's apply script.
-    .PARAMETER InactiveDays
-        Number of days without observed cache writes before marking it inactive.
-    .PARAMETER IntervalHours
-        Minimum interval between apply-time checks. Zero disables that check.
-    #>
+function Invoke-PackageCacheHealthCheck {
     [CmdletBinding()]
     param(
         [switch]$Quick,
@@ -24,7 +12,8 @@ function Test-DevDrivePackageCache {
         [ValidateRange(1, 60000)]
         [int]$BudgetMilliseconds = 2000,
         [ValidateRange(1, 20000)]
-        [int]$EntryLimit = 2000
+        [int]$EntryLimit = 2000,
+        [IO.FileStream]$StateLock
     )
 
     if (-not $Quick) {
@@ -60,7 +49,7 @@ function Test-DevDrivePackageCache {
     if ($drives.Count -eq 0) {
         if ($ApplyCheck) {
             $state.LastQuickCheckUtc = $now.ToString('o')
-            Write-PackageCacheState -Path $statePath -State $state
+            Write-PackageCacheState -Path $statePath -State $state -StateLock $StateLock
         }
         return @(Get-PackageCacheManagerName | ForEach-Object {
             [pscustomobject]@{ Manager = $_; RunStatus = 'NoDevDrive' }
@@ -165,7 +154,7 @@ function Test-DevDrivePackageCache {
                                     -Snapshot ([pscustomobject]@{ Comparable = $false })
                             }
                         }
-                        try { Write-PackageCacheState -Path $statePath -State $state }
+                        try { Write-PackageCacheState -Path $statePath -State $state -StateLock $StateLock }
                         catch {
                             throw "Package-cache probe failed: $($probeFailure.Exception.Message) State could not be saved: $($_.Exception.Message)"
                         }
@@ -293,7 +282,7 @@ function Test-DevDrivePackageCache {
         $state.LastQuickCheckUtc = $now.ToString('o')
     }
     try {
-        Write-PackageCacheState -Path $statePath -State $state
+        Write-PackageCacheState -Path $statePath -State $state -StateLock $StateLock
         foreach ($result in $results) { $result.StateSaveStatus = 'Saved' }
     }
     catch {
@@ -307,4 +296,63 @@ function Test-DevDrivePackageCache {
     }
 
     @($results)
+}
+
+function Test-DevDrivePackageCache {
+    <#
+    .SYNOPSIS
+        Checks Windows package-cache configuration, activity and functionality.
+    .DESCRIPTION
+        The default full check queries installed managers and performs bounded,
+        no-install package probes. Use -Quick for a filesystem-only check.
+        -ApplyCheck enables the daily throttle used by chezmoi's apply script.
+    .PARAMETER InactiveDays
+        Number of days without observed cache writes before marking it inactive.
+    .PARAMETER IntervalHours
+        Minimum interval between apply-time checks. Zero disables that check.
+    #>
+    [CmdletBinding()]
+    param(
+        [switch]$Quick,
+        [switch]$ApplyCheck,
+        [ValidateRange(0, 8760)]
+        [int]$IntervalHours = 24,
+        [ValidateRange(1, 3650)]
+        [int]$InactiveDays = 30,
+        [ValidateRange(1, 60000)]
+        [int]$BudgetMilliseconds = 2000,
+        [ValidateRange(1, 20000)]
+        [int]$EntryLimit = 2000
+    )
+
+    if ($ApplyCheck -and $IntervalHours -eq 0) {
+        return @(Get-PackageCacheManagerName | ForEach-Object {
+            [pscustomobject]@{ Manager = $_; RunStatus = 'Disabled' }
+        })
+    }
+
+    $statePath = Get-PackageCacheStatePath
+    $stateLock = $null
+    if ($statePath) {
+        [void][IO.Directory]::CreateDirectory((Split-Path -Path $statePath -Parent))
+        try {
+            $stateLock = [IO.File]::Open("$statePath.lock", [IO.FileMode]::OpenOrCreate,
+                [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        }
+        catch [IO.IOException] {
+            if (($_.Exception.HResult -band 0xffff) -notin @(32, 33)) { throw }
+            if ($ApplyCheck) {
+                return @(Get-PackageCacheManagerName | ForEach-Object {
+                    [pscustomobject]@{ Manager = $_; RunStatus = 'Busy' }
+                })
+            }
+            throw 'Another package-cache health check is already running. Retry after it completes.'
+        }
+    }
+    try {
+        Invoke-PackageCacheHealthCheck @PSBoundParameters -StateLock $stateLock
+    }
+    finally {
+        if ($stateLock) { $stateLock.Dispose() }
+    }
 }

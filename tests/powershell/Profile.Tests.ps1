@@ -287,6 +287,7 @@ Describe "DotfilesHelpers Module" {
         $script:PrivateHelpers = @(
             'Get-DevDrivePackageCacheDefinition'
             'Get-PackageCacheEnvironmentValue'
+            'Invoke-PackageCacheHealthCheck'
             'Set-PackageCacheEnvironmentValue'
             'Assert-PackageCacheNoReparsePoint'
             'Remove-JsonComment'
