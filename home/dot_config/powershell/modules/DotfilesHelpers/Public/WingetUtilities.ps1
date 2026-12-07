@@ -348,6 +348,8 @@ function Get-WingetSoakPlan {
         $refError = $_.Exception.Message
     }
 
+    $plan = [System.Collections.Generic.List[object]]::new()
+    $tooFresh = [System.Collections.Generic.List[object]]::new()
     foreach ($package in $Packages) {
         $newest = @($package.AvailableVersions) | Select-Object -First 1
         $item = [PSCustomObject]@{
@@ -365,18 +367,8 @@ function Get-WingetSoakPlan {
                 $soaked = @(Get-WingetSoakedVersion -PackageId $package.Id -Ref $ref)
                 $item.Target = Select-WingetSoakTarget -Package $package -SoakedVersions $soaked
                 if (-not $item.Target) {
-                    $newestNote = "newest: $newest"
-                    try {
-                        $published = Get-WingetVersionPublishedDate -PackageId $package.Id -Version $newest
-                        if ($published) {
-                            $age = Format-WingetAge -Published $published -Now (Get-Date)
-                            if ($age) { $newestNote += ", $age" }
-                        }
-                    }
-                    catch {
-                        Write-Verbose "Could not determine the age of $($package.Id) $($newest): $($_.Exception.Message)"
-                    }
-                    $item.Reason = "no update is $SoakDays+ days old yet ($newestNote)"
+                    $item.Reason = "no update is $SoakDays+ days old yet (newest: $newest)"
+                    $tooFresh.Add($item)
                 }
             }
             catch {
@@ -389,8 +381,27 @@ function Get-WingetSoakPlan {
             Write-Warning "Skipping $($package.Id): $($item.Reason)"
         }
 
-        $item
+        $plan.Add($item)
     }
+
+    # Display-only age lookups run after every soak decision is made, so they
+    # cannot spend API quota that a later package's soak check needs.
+    foreach ($item in $tooFresh) {
+        try {
+            $published = Get-WingetVersionPublishedDate -PackageId $item.Id -Version $item.Newest
+            if ($published) {
+                $age = Format-WingetAge -Published $published -Now (Get-Date)
+                if ($age) {
+                    $item.Reason = "no update is $SoakDays+ days old yet (newest: $($item.Newest), $age)"
+                }
+            }
+        }
+        catch {
+            Write-Verbose "Could not determine the age of $($item.Id) $($item.Newest): $($_.Exception.Message)"
+        }
+    }
+
+    foreach ($item in $plan) { $item }
 }
 
 function Invoke-WingetCountdown {
