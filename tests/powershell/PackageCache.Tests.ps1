@@ -294,6 +294,87 @@ Describe 'Dev Drive package caches' -Tag Unit {
             $complete.LastActivityUtc | Should -Be $now.ToString('o')
         }
 
+        It 'does not repeatedly count a change observed by partial scans as new activity' {
+            $cache = $script:Definitions[0]
+            $start = [datetime]::UtcNow.AddDays(-45)
+            $oldFile = [pscustomobject]@{ Length = 1; LastWriteUtc = $start.AddDays(-45).ToString('o') }
+            $changedFile = [pscustomobject]@{ Length = 2; LastWriteUtc = $oldFile.LastWriteUtc }
+            $script:SnapshotQueue = [Collections.Queue]::new()
+            $script:SnapshotQueue.Enqueue([pscustomobject]@{
+                    Exists = $true; Complete = $true; Files = @{ a = $oldFile; b = $oldFile }; Errors = @(); EntryCount = 2
+                })
+            $script:SnapshotQueue.Enqueue([pscustomobject]@{
+                    Exists = $true; Complete = $false; Files = @{ a = $changedFile }; Errors = @(); EntryCount = 1
+                })
+            $script:SnapshotQueue.Enqueue([pscustomobject]@{
+                    Exists = $true; Complete = $false; Files = @{ b = $oldFile }; Errors = @(); EntryCount = 1
+                })
+            $script:SnapshotQueue.Enqueue([pscustomobject]@{
+                    Exists = $true; Complete = $false; Files = @{ a = $changedFile }; Errors = @(); EntryCount = 1
+                })
+            $script:SnapshotQueue.Enqueue([pscustomobject]@{
+                    Exists = $true; Complete = $true; Files = @{ a = $changedFile; b = $oldFile }; Errors = @(); EntryCount = 2
+                })
+            Mock Get-PackageCacheSnapshot { $script:SnapshotQueue.Dequeue() }
+            $state = @{ Caches = @{} }
+            $params = @{
+                Key = 'NuGet:D'; Path = $cache.TargetPath; State = $state
+                Stopwatch = [Diagnostics.Stopwatch]::StartNew()
+                BudgetMilliseconds = 1000; EntryLimit = 10; InactiveDays = 30
+            }
+
+            Get-PackageCacheObservation @params -NowUtc $start | Out-Null
+            $first = Get-PackageCacheObservation @params -NowUtc $start.AddDays(1)
+            Get-PackageCacheObservation @params -NowUtc $start.AddDays(40) | Out-Null
+            $repeated = Get-PackageCacheObservation @params -NowUtc $start.AddDays(41)
+            $complete = Get-PackageCacheObservation @params -NowUtc $start.AddDays(42)
+
+            $first.ObservedChangedCount | Should -Be 1
+            $repeated.ObservedChangedCount | Should -Be 0
+            $complete.ChangedCount | Should -Be 0
+            $complete.LastActivityUtc | Should -Be $start.AddDays(1).ToString('o')
+            $complete.Inactive | Should -BeTrue
+        }
+
+        It 'keeps activity uncertain when partial observation history exceeds its budget' {
+            $cache = $script:Definitions[0]
+            $start = [datetime]::UtcNow.AddDays(-40)
+            $oldFile = [pscustomobject]@{ Length = 1; LastWriteUtc = $start.AddDays(-45).ToString('o') }
+            $script:SnapshotQueue = [Collections.Queue]::new()
+            $script:SnapshotQueue.Enqueue([pscustomobject]@{
+                    Exists = $true; Complete = $false; Files = @{ a = $oldFile }; Errors = @(); EntryCount = 1
+                })
+            $script:SnapshotQueue.Enqueue([pscustomobject]@{
+                    Exists = $true; Complete = $false; Files = @{ b = $oldFile }; Errors = @(); EntryCount = 1
+                })
+            $script:SnapshotQueue.Enqueue([pscustomobject]@{
+                    Exists = $true; Complete = $true; Files = @{ b = $oldFile }; Errors = @(); EntryCount = 1
+                })
+            $script:SnapshotQueue.Enqueue([pscustomobject]@{
+                    Exists = $true; Complete = $true; Files = @{ b = $oldFile }; Errors = @(); EntryCount = 1
+                })
+            Mock Get-PackageCacheSnapshot { $script:SnapshotQueue.Dequeue() }
+            $state = @{ Caches = @{} }
+            $params = @{
+                Key = 'NuGet:D'; Path = $cache.TargetPath; State = $state
+                Stopwatch = [Diagnostics.Stopwatch]::StartNew()
+                BudgetMilliseconds = 1000; EntryLimit = 1; InactiveDays = 30
+            }
+
+            Get-PackageCacheObservation @params -NowUtc $start | Out-Null
+            $overflow = Get-PackageCacheObservation @params -NowUtc $start.AddDays(1)
+            $state.Caches['NuGet:D'].PartialFiles.Count | Should -Be 1
+            $overflow.TrackingActivityUnknown | Should -BeTrue
+            $rebaseline = Get-PackageCacheObservation @params -NowUtc $start.AddDays(2)
+            $aged = Get-PackageCacheObservation @params -NowUtc $start.AddDays(35)
+
+            $rebaseline.Growth | Should -Be 'BaselineEstablished'
+            $rebaseline.TrackingActivityUnknown | Should -BeTrue
+            $rebaseline.Inactive | Should -BeNullOrEmpty
+            $aged.TrackingActivityUnknown | Should -BeFalse
+            $aged.Inactive | Should -BeTrue
+        }
+
         It 'does not attribute probe changes when the before-scan was incomplete' {
             $cache = $script:Definitions[0]
             [void][IO.Directory]::CreateDirectory($cache.TargetPath)
@@ -756,6 +837,32 @@ Describe 'Dev Drive package caches' -Tag Unit {
             $childPidPath | Should -Exist
             $childPid = [int](Get-Content -LiteralPath $childPidPath -Raw)
             Get-Process -Id $childPid -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        }
+
+        It 'passes batch-command arguments containing shell metacharacters unchanged' {
+            $batch = Join-Path $script:HealthTestRoot 'echo-argument.cmd'
+            Set-Content -LiteralPath $batch -Value "@echo off`r`necho(%1" -Encoding ASCII
+            $argument = 'D:\packages\alice&bob\%DOTFILES_TEST_QUOTING%\!literal!\^caret'
+            $original = $env:DOTFILES_TEST_QUOTING
+            try {
+                $env:DOTFILES_TEST_QUOTING = 'expanded'
+                $result = Invoke-PackageCacheProcess -FilePath $batch -Arguments @($argument) `
+                    -WorkingDirectory $script:HealthTestRoot
+            }
+            finally {
+                $env:DOTFILES_TEST_QUOTING = $original
+            }
+
+            $result.ExitCode | Should -Be 0
+            $result.Output | Should -Be "`"$argument`""
+        }
+
+        It 'rejects unsafe quote characters in batch-command arguments' {
+            $batch = Join-Path $script:HealthTestRoot 'echo-argument.cmd'
+            Set-Content -LiteralPath $batch -Value '@echo off' -Encoding ASCII
+
+            { Invoke-PackageCacheProcess -FilePath $batch -Arguments @('bad"argument') } |
+                Should -Throw '*quotes or line breaks*'
         }
 
         It 'keeps the chezmoi apply check warning-only when its interval is invalid' {

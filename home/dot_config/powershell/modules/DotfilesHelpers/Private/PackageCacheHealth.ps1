@@ -16,6 +16,20 @@ function Get-PackageCacheFileEntry {
     return $null
 }
 
+function Merge-PackageCacheFileSnapshot {
+    param([object]$Baseline, [object]$Observed)
+    $files = @{}
+    foreach ($source in @($Baseline, $Observed)) {
+        if ($source -is [Collections.IDictionary]) {
+            foreach ($key in $source.Keys) { $files[$key] = $source[$key] }
+        }
+        elseif ($source) {
+            foreach ($property in $source.PSObject.Properties) { $files[$property.Name] = $property.Value }
+        }
+    }
+    $files
+}
+
 function Get-PackageCacheManagerName {
     @('NuGet', 'uv', 'npm', 'pip')
 }
@@ -291,9 +305,15 @@ function Update-PackageCacheProbeState {
             $Entry.LastActivityUtc = $ObservedAtUtc.ToUniversalTime().ToString('o')
             $Entry.NoActivitySinceUtc = $null
         }
-        elseif ($Entry.UnknownProbeActivityUtc -and $latestWrite) {
-            $unknownAt = ConvertTo-PackageCacheUtcDateTime $Entry.UnknownProbeActivityUtc
-            if ($latestWrite -gt $unknownAt) { $Entry.UnknownProbeActivityUtc = $latestWrite.ToString('o') }
+        elseif (($Entry.UnknownProbeActivityUtc -or $Entry.UnknownTrackingActivityUtc) -and $latestWrite) {
+            if ($Entry.UnknownProbeActivityUtc -and
+                $latestWrite -gt (ConvertTo-PackageCacheUtcDateTime $Entry.UnknownProbeActivityUtc)) {
+                $Entry.UnknownProbeActivityUtc = $latestWrite.ToString('o')
+            }
+            if ($Entry.UnknownTrackingActivityUtc -and
+                $latestWrite -gt (ConvertTo-PackageCacheUtcDateTime $Entry.UnknownTrackingActivityUtc)) {
+                $Entry.UnknownTrackingActivityUtc = $latestWrite.ToString('o')
+            }
         }
         elseif ($latestWrite -and
             (-not $Entry.LastActivityUtc -or
@@ -307,18 +327,10 @@ function Update-PackageCacheProbeState {
         return
     }
 
-    $files = @{}
-    if ($Entry.Files -is [Collections.IDictionary]) {
-        foreach ($key in $Entry.Files.Keys) { $files[$key] = $Entry.Files[$key] }
-    }
-    elseif ($Entry.Files) {
-        foreach ($property in $Entry.Files.PSObject.Properties) {
-            $files[$property.Name] = $property.Value
-        }
-    }
+    $files = Merge-PackageCacheFileSnapshot -Baseline $Entry.Files -Observed $Entry.PartialFiles
     if ($Snapshot.ChangedCount -gt 0) {
         foreach ($path in $Snapshot.AllChangedPaths) {
-            $previous = Get-PackageCacheFileEntry -Files $Entry.Files -Path $path
+            $previous = Get-PackageCacheFileEntry -Files $files -Path $path
             $before = Get-PackageCacheFileEntry -Files $Snapshot.BeforeFiles -Path $path
             $unchangedBeforeProbe = (-not $previous -and -not $before) -or
                 ($previous -and $before -and $previous.Length -eq $before.Length -and
@@ -329,6 +341,7 @@ function Update-PackageCacheProbeState {
         }
     }
     $Entry.Files = $files
+    $Entry.PartialFiles = $null
 }
 
 function Get-PackageCacheObservation {
@@ -349,11 +362,9 @@ function Get-PackageCacheObservation {
     $previousEntry = if ($storedEntry -and
         (Test-PackageCachePathEqual -Left $storedEntry.Path -Right $Path)) { $storedEntry } else { $null }
     $hasCompleteBaseline = $previousEntry -and $previousEntry.CompleteBaseline -eq $true
-    $previousFiles = if ($hasCompleteBaseline) { $previousEntry.Files }
-    elseif ($previousEntry -and $null -ne $previousEntry.PartialFiles) {
-        $previousEntry.PartialFiles
+    $previousFiles = if ($previousEntry) {
+        Merge-PackageCacheFileSnapshot -Baseline $previousEntry.Files -Observed $previousEntry.PartialFiles
     }
-    elseif ($previousEntry) { $previousEntry.Files }
     else { $null }
     $changes = if ($previousEntry -and $hasCompleteBaseline) {
         Get-PackageCacheSnapshotChange -Before $previousFiles -After $snapshot.Files `
@@ -386,9 +397,18 @@ function Get-PackageCacheObservation {
         ConvertTo-PackageCacheUtcDateTime $previousEntry.UnknownProbeActivityUtc
     }
     else { $null }
+    $unknownTrackingActivityUtc = if ($previousEntry -and $previousEntry.UnknownTrackingActivityUtc) {
+        ConvertTo-PackageCacheUtcDateTime $previousEntry.UnknownTrackingActivityUtc
+    }
+    else { $null }
     if (-not $hasCompleteBaseline -and $latestWrite) {
-        if ($unknownProbeActivityUtc) {
-            if ($latestWrite -gt $unknownProbeActivityUtc) { $unknownProbeActivityUtc = $latestWrite }
+        if ($unknownProbeActivityUtc -or $unknownTrackingActivityUtc) {
+            if ($unknownProbeActivityUtc -and $latestWrite -gt $unknownProbeActivityUtc) {
+                $unknownProbeActivityUtc = $latestWrite
+            }
+            if ($unknownTrackingActivityUtc -and $latestWrite -gt $unknownTrackingActivityUtc) {
+                $unknownTrackingActivityUtc = $latestWrite
+            }
         }
         elseif ($null -eq $lastActivityUtc -or $latestWrite -gt $lastActivityUtc) {
             $lastActivityUtc = $latestWrite
@@ -398,14 +418,34 @@ function Get-PackageCacheObservation {
         ($null -eq $lastActivityUtc -or $NowUtc -gt $lastActivityUtc)) {
         $lastActivityUtc = $NowUtc
     }
+    $nextCompleteBaseline = [bool]($snapshot.Complete -or $hasCompleteBaseline)
+    $nextFiles = if ($snapshot.Complete) { $snapshot.Files } else { @{} }
+    $nextPartialFiles = $null
+    if (-not $snapshot.Complete) {
+        $trackedFiles = Merge-PackageCacheFileSnapshot -Baseline $previousFiles -Observed $snapshot.Files
+        $trackingLimit = [Math]::Max($EntryLimit, @($previousFiles.Keys).Count)
+        if ($trackedFiles.Count -gt $trackingLimit) {
+            $nextCompleteBaseline = $false
+            $nextPartialFiles = $snapshot.Files
+            if ($null -eq $unknownTrackingActivityUtc -or $NowUtc -gt $unknownTrackingActivityUtc) {
+                $unknownTrackingActivityUtc = $NowUtc
+            }
+        }
+        elseif ($hasCompleteBaseline) { $nextFiles = $trackedFiles }
+        else { $nextPartialFiles = $trackedFiles }
+    }
     $noActivitySinceUtc = if ($lastActivityUtc) { $null }
     elseif ($previousEntry -and $previousEntry.NoActivitySinceUtc) {
         ConvertTo-PackageCacheUtcDateTime $previousEntry.NoActivitySinceUtc
     }
     else { $firstObservedUtc }
-    $activityUnknown = $unknownProbeActivityUtc -and
+    $probeActivityUnknown = $unknownProbeActivityUtc -and
         $unknownProbeActivityUtc -ge $NowUtc.AddDays(-$InactiveDays) -and
         (-not $lastActivityUtc -or $lastActivityUtc -lt $NowUtc.AddDays(-$InactiveDays))
+    $trackingActivityUnknown = $unknownTrackingActivityUtc -and
+        $unknownTrackingActivityUtc -ge $NowUtc.AddDays(-$InactiveDays) -and
+        (-not $lastActivityUtc -or $lastActivityUtc -lt $NowUtc.AddDays(-$InactiveDays))
+    $activityUnknown = $probeActivityUnknown -or $trackingActivityUnknown
     $inactive = if (-not $snapshot.Complete -or $activityUnknown) { $null }
     elseif ($lastActivityUtc) { $lastActivityUtc -lt $NowUtc.AddDays(-$InactiveDays) }
     else { $noActivitySinceUtc -lt $NowUtc.AddDays(-$InactiveDays) }
@@ -417,13 +457,14 @@ function Get-PackageCacheObservation {
 
     $State.Caches[$Key] = [pscustomobject]@{
         Path = $Path
-        CompleteBaseline = [bool]($snapshot.Complete -or $hasCompleteBaseline)
-        Files = if ($snapshot.Complete) { $snapshot.Files } elseif ($previousEntry) { $previousEntry.Files } else { @{} }
-        PartialFiles = if ($snapshot.Complete) { $null } else { $snapshot.Files }
+        CompleteBaseline = $nextCompleteBaseline
+        Files = $nextFiles
+        PartialFiles = $nextPartialFiles
         FirstObservedUtc = $firstObservedUtc.ToString('o')
         LastActivityUtc = if ($lastActivityUtc) { $lastActivityUtc.ToString('o') } else { $null }
         ProbeLastActivityUtc = if ($previousEntry) { $previousEntry.ProbeLastActivityUtc } else { $null }
         UnknownProbeActivityUtc = if ($unknownProbeActivityUtc) { $unknownProbeActivityUtc.ToString('o') } else { $null }
+        UnknownTrackingActivityUtc = if ($unknownTrackingActivityUtc) { $unknownTrackingActivityUtc.ToString('o') } else { $null }
         NoActivitySinceUtc = if ($noActivitySinceUtc) { $noActivitySinceUtc.ToString('o') } else { $null }
     }
 
@@ -442,6 +483,8 @@ function Get-PackageCacheObservation {
         LastActivityUtc = if ($lastActivityUtc) { $lastActivityUtc.ToString('o') } else { $null }
         ProbeLastActivityUtc = if ($previousEntry) { $previousEntry.ProbeLastActivityUtc } else { $null }
         ActivityUnknown = [bool]$activityUnknown
+        ProbeActivityUnknown = [bool]$probeActivityUnknown
+        TrackingActivityUnknown = [bool]$trackingActivityUnknown
         Inactive = $inactive
     }
 }
@@ -509,14 +552,25 @@ function Invoke-PackageCacheProcess {
     )
 
     $startInfo = [Diagnostics.ProcessStartInfo]::new()
-    $argumentLine = (($Arguments | ForEach-Object {
-        ConvertTo-PackageCacheCommandLineArgument ([string]$_)
-    }) -join ' ')
     if ([IO.Path]::GetExtension($FilePath) -in @('.cmd', '.bat')) {
+        if ($FilePath -match '["\r\n]' -or @($Arguments | Where-Object { $_ -match '["\r\n]' }).Count -gt 0) {
+            throw 'Batch command paths and arguments cannot contain quotes or line breaks.'
+        }
+        # Expand child-only variables inside quotes so cmd does not reinterpret path metacharacters.
+        $startInfo.EnvironmentVariables['DOTFILES_PACKAGE_CACHE_EXECUTABLE'] = $FilePath
+        $references = for ($index = 0; $index -lt $Arguments.Count; $index++) {
+            $name = "DOTFILES_PACKAGE_CACHE_ARGUMENT_$index"
+            $startInfo.EnvironmentVariables[$name] = [string]$Arguments[$index]
+            '"%{0}%"' -f $name
+        }
+        $argumentLine = if ($references) { ' ' + (@($references) -join ' ') } else { '' }
         $startInfo.FileName = $env:ComSpec
-        $startInfo.Arguments = "/d /s /c `"`"$FilePath`" $argumentLine`""
+        $startInfo.Arguments = '/d /v:off /s /c ""%DOTFILES_PACKAGE_CACHE_EXECUTABLE%"{0}"' -f $argumentLine
     }
     else {
+        $argumentLine = (($Arguments | ForEach-Object {
+            ConvertTo-PackageCacheCommandLineArgument ([string]$_)
+        }) -join ' ')
         $startInfo.FileName = $FilePath
         $startInfo.Arguments = $argumentLine
     }

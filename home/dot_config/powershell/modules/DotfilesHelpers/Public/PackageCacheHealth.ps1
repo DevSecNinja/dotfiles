@@ -107,7 +107,7 @@ function Test-DevDrivePackageCache {
         if (-not $processMatches) { $messages.Add("Process $($cache.Variable) is '$processValue', expected '$($cache.TargetPath)'.") }
         if ($oldObservation.Growth -eq 'ChangedSinceLastCheck') {
             $changedPaths = $oldObservation.ChangedPaths -join ', '
-            $messages.Add("The old C: cache at '$($cache.DefaultPath)' changed since the previous complete scan. Files: $changedPaths")
+            $messages.Add("The old C: cache at '$($cache.DefaultPath)' changed since its previous observation. Files: $changedPaths")
         }
         elseif ($oldObservation.ObservedChangedCount -gt 0) {
             $changedPaths = $oldObservation.ChangedPaths -join ', '
@@ -175,6 +175,7 @@ function Test-DevDrivePackageCache {
                         Update-PackageCacheProbeState -Entry $driveState -Snapshot $probeDriveChanges
                         if (-not $probeDriveChanges.Comparable -and $driveObservation.Inactive -ne $false) {
                             $driveObservation.ActivityUnknown = $true
+                            $driveObservation.ProbeActivityUnknown = $true
                             $driveObservation.Inactive = $null
                         }
                         $probeDriveLastActivityUtc = $driveState.ProbeLastActivityUtc
@@ -182,7 +183,10 @@ function Test-DevDrivePackageCache {
                     if ($state.Caches.ContainsKey("$($cache.Manager):C")) {
                         $oldState = $state.Caches["$($cache.Manager):C"]
                         Update-PackageCacheProbeState -Entry $oldState -Snapshot $probeOldChanges
-                        if (-not $probeOldChanges.Comparable) { $oldObservation.ActivityUnknown = $true }
+                        if (-not $probeOldChanges.Comparable) {
+                            $oldObservation.ActivityUnknown = $true
+                            $oldObservation.ProbeActivityUnknown = $true
+                        }
                         $probeOldLastActivityUtc = $oldState.ProbeLastActivityUtc
                     }
                     $probeDCacheWrites = $probeDriveChanges.ChangedCount
@@ -216,8 +220,11 @@ function Test-DevDrivePackageCache {
         if ($driveObservation.Inactive -eq $true) {
             $messages.Add("No cache writes observed within $InactiveDays days; review for cleanup.")
         }
-        if ($driveObservation.ActivityUnknown -or $oldObservation.ActivityUnknown) {
+        if ($driveObservation.ProbeActivityUnknown -or $oldObservation.ProbeActivityUnknown) {
             $messages.Add('Activity is uncertain after an incomplete probe snapshot; inactivity cannot yet be established.')
+        }
+        if ($driveObservation.TrackingActivityUnknown -or $oldObservation.TrackingActivityUnknown) {
+            $messages.Add('Activity is uncertain because the bounded observation history was reset; inactivity cannot yet be established.')
         }
         $probeDriveActivityRecent = $probeDriveLastActivityUtc -and
             (ConvertTo-PackageCacheUtcDateTime $probeDriveLastActivityUtc) -ge $now.AddDays(-$InactiveDays)
@@ -241,6 +248,7 @@ function Test-DevDrivePackageCache {
                 'RecentWritesObservedIncompleteScan'
             }
             elseif (-not $driveObservation.Complete) { 'UnknownIncompleteScan' }
+            elseif ($driveObservation.TrackingActivityUnknown) { 'UnknownTrackingWindow' }
             elseif ($driveObservation.ActivityUnknown) { 'UnknownProbeWindow' }
             elseif ($driveObservation.Inactive -eq $true -and $probeDriveActivityRecent) { 'InactiveProbeWritesObserved' }
             elseif ($driveObservation.Inactive -eq $true) { 'Inactive' }

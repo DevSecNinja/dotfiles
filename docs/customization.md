@@ -303,7 +303,7 @@ cannot override these variables.
 Chezmoi runs a warning-only quick health check during Windows applies, at most
 once per day. It compares user and current-process environment values, records
 bounded snapshots of the four Dev Drive caches and their former C: locations,
-and reports old-cache files that changed between complete scans. Its state is
+and reports old-cache files that changed since their previous observation. Its state is
 stored in `%LOCALAPPDATA%\dotfiles\package-cache-health.json`, outside the
 managed dotfiles. A complete scan establishes the comparison baseline; an
 incomplete first scan is not treated as one, so the next complete scan only
@@ -313,7 +313,10 @@ Changing the selected cache path also establishes a fresh baseline rather than
 reusing activity from the previous drive.
 Partial scans report recent writes they observed, but report activity as unknown
 when they find no recent writes; they never infer inactivity from an incomplete
-snapshot.
+snapshot. The check retains observed metadata up to the entry limit, or the size
+of previously retained history if larger. If that history must be reset, activity can
+remain unknown until the uncertain window ages out or a later organic change is
+observed.
 
 The full on-demand check queries each installed manager from the current
 directory, so project-local settings are included, and runs a bounded
@@ -352,9 +355,9 @@ succeeds but a package-specific cache hit cannot be confirmed. Evidence is
 specific to each pinned probe, not the mere presence of unrelated files. The
 before and after snapshots are taken around each manager's own probe.
 
-Activity is based on cache-file write timestamps and changes observed between
-complete scans; a confirmed metadata change counts as activity at observation
-time even when the file retains an old write timestamp. Windows last-access
+Activity is based on cache-file write timestamps and changes since each file was
+last observed; a confirmed metadata change counts as activity at observation time
+even when the file retains an old write timestamp. Windows last-access
 timestamps are not reliable enough to use. Read-only use cannot be inferred.
 Caches with no observed writes for 30 days are marked as cleanup candidates,
 never removed automatically. Recent timestamps in the old C: directories are
