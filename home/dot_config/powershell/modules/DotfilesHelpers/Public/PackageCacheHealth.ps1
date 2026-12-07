@@ -152,9 +152,25 @@ function Test-DevDrivePackageCache {
                     $probeOldBefore = Get-PackageCacheSnapshot -Path $cache.DefaultPath `
                         -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
                         -BudgetMilliseconds $probePathBudget -EntryLimit $EntryLimit
-                    $probe = Invoke-PackageCacheFunctionalProbe -Manager $cache.Manager `
-                        -Executable $manager.Source -TargetPath $cache.TargetPath `
-                        -WorkingDirectory $workingDirectory
+                    try {
+                        $probe = Invoke-PackageCacheFunctionalProbe -Manager $cache.Manager `
+                            -Executable $manager.Source -TargetPath $cache.TargetPath `
+                            -WorkingDirectory $workingDirectory
+                    }
+                    catch {
+                        $probeFailure = $_
+                        foreach ($key in @("$($cache.Manager):D", "$($cache.Manager):C")) {
+                            if ($state.Caches.ContainsKey($key)) {
+                                Update-PackageCacheProbeState -Entry $state.Caches[$key] `
+                                    -Snapshot ([pscustomobject]@{ Comparable = $false })
+                            }
+                        }
+                        try { Write-PackageCacheState -Path $statePath -State $state }
+                        catch {
+                            throw "Package-cache probe failed: $($probeFailure.Exception.Message) State could not be saved: $($_.Exception.Message)"
+                        }
+                        throw $probeFailure
+                    }
                     $probeStatus = $probe.Status
                     $probeCommandStatus = $probe.CommandStatus
                     $probeCacheEvidenceStatus = $probe.CacheEvidenceStatus
@@ -173,7 +189,9 @@ function Test-DevDrivePackageCache {
                     if ($state.Caches.ContainsKey("$($cache.Manager):D")) {
                         $driveState = $state.Caches["$($cache.Manager):D"]
                         Update-PackageCacheProbeState -Entry $driveState -Snapshot $probeDriveChanges
-                        if (-not $probeDriveChanges.Comparable -and $driveObservation.Inactive -ne $false) {
+                        if (-not $probeDriveChanges.Comparable -and
+                            (-not $driveObservation.LastActivityUtc -or
+                                (ConvertTo-PackageCacheUtcDateTime $driveObservation.LastActivityUtc) -lt $now.AddDays(-$InactiveDays))) {
                             $driveObservation.ActivityUnknown = $true
                             $driveObservation.ProbeActivityUnknown = $true
                             $driveObservation.Inactive = $null

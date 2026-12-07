@@ -101,6 +101,23 @@ Describe 'Dev Drive package caches' -Tag Unit {
             $result[0].OldCacheRecentWriteFiles | Should -Be 1
         }
 
+        It 'does not rediscover unchanged files after reloading the saved state' {
+            $cache = $script:Definitions[0]
+            foreach ($path in @($cache.TargetPath, $cache.DefaultPath)) {
+                [void][IO.Directory]::CreateDirectory($path)
+                $file = Join-Path $path 'old-package.nupkg'
+                Set-Content -LiteralPath $file -Value 'unchanged'
+                [IO.File]::SetLastWriteTimeUtc($file, [datetime]::UtcNow.AddDays(-45))
+            }
+
+            $first = @(Test-DevDrivePackageCache -Quick)
+            $again = @(Test-DevDrivePackageCache -Quick)
+
+            $again[0].DriveLastActivityUtc | Should -Be $first[0].DriveLastActivityUtc
+            $again[0].OldCacheStatus | Should -Be 'NoChangeObserved'
+            $again[0].OldCacheChangedFiles | Should -Be 0
+        }
+
         It 'marks caches with no recent file writes as inactive' {
             $cache = $script:Definitions[0]
             [void][IO.Directory]::CreateDirectory($cache.TargetPath)
@@ -175,6 +192,68 @@ Describe 'Dev Drive package caches' -Tag Unit {
 
             $throttled[0].RunStatus | Should -Be 'Throttled'
             $disabled[0].RunStatus | Should -Be 'Disabled'
+        }
+
+        It 'preserves a newer apply timestamp when a stale check saves its state' {
+            $path = Join-Path $env:LOCALAPPDATA 'dotfiles\package-cache-health.json'
+            $newer = [datetime]::UtcNow
+            $staleState = @{ Version = 1; LastQuickCheckUtc = $newer.AddHours(-2).ToString('o'); Caches = @{} }
+            $newState = @{ Version = 1; LastQuickCheckUtc = $newer.ToString('o'); Caches = @{} }
+
+            Write-PackageCacheState -Path $path -State $newState
+            Write-PackageCacheState -Path $path -State $staleState
+
+            $saved = Read-PackageCacheState -Path $path
+            (ConvertTo-PackageCacheUtcDateTime $saved.LastQuickCheckUtc) | Should -Be $newer
+        }
+
+        It 'serializes state commits while retaining a concurrent apply timestamp' {
+            $path = Join-Path $env:LOCALAPPDATA 'dotfiles\package-cache-health.json'
+            $older = [datetime]::UtcNow.AddHours(-2).ToString('o')
+            $newer = [datetime]::UtcNow.ToString('o')
+            Write-PackageCacheState -Path $path -State @{ Version = 1; LastQuickCheckUtc = $older; Caches = @{} }
+            $ready = Join-Path $script:HealthTestRoot 'state-writer-ready'
+            $source = (Join-Path $script:HealthRepo 'home\dot_config\powershell\modules\DotfilesHelpers\Private\PackageCacheHealth.ps1').Replace("'", "''")
+            $quotedPath = $path.Replace("'", "''")
+            $quotedReady = $ready.Replace("'", "''")
+            $childScript = @"
+`$ErrorActionPreference = 'Stop'
+. '$source'
+`$state = @{ Version = 1; LastQuickCheckUtc = '$older'; Caches = @{} }
+[IO.File]::WriteAllText('$quotedReady', 'ready')
+Write-PackageCacheState -Path '$quotedPath' -State `$state
+"@
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childScript))
+            $lock = [IO.File]::Open("$path.lock", [IO.FileMode]::OpenOrCreate,
+                [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+            $child = $null
+            try {
+                $shell = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+                $child = Start-Process -FilePath $shell -ArgumentList @('-NoProfile', '-NonInteractive',
+                    '-EncodedCommand', $encoded) -PassThru -RedirectStandardOutput (Join-Path $script:HealthTestRoot 'state-writer.out') `
+                    -RedirectStandardError (Join-Path $script:HealthTestRoot 'state-writer.err')
+                $timer = [Diagnostics.Stopwatch]::StartNew()
+                while (-not [IO.File]::Exists($ready) -and $timer.ElapsedMilliseconds -lt 10000) {
+                    Start-Sleep -Milliseconds 50
+                }
+                [IO.File]::Exists($ready) | Should -BeTrue
+                Start-Sleep -Milliseconds 500
+                $child.Refresh()
+                $child.HasExited | Should -BeFalse
+                $fresh = @{ Version = 1; LastQuickCheckUtc = $newer; Caches = @{} } | ConvertTo-Json -Depth 12
+                [IO.File]::WriteAllText($path, $fresh)
+                $lock.Dispose()
+                $lock = $null
+                $child.WaitForExit(10000) | Should -BeTrue
+                $child.ExitCode | Should -Be 0
+
+                $saved = Read-PackageCacheState -Path $path
+                (ConvertTo-PackageCacheUtcDateTime $saved.LastQuickCheckUtc).ToString('o') | Should -Be $newer
+            }
+            finally {
+                if ($lock) { $lock.Dispose() }
+                if ($child -and -not $child.HasExited) { Stop-Process -Id $child.Id -Force }
+            }
         }
 
         It 'returns completed diagnostics when the state file cannot be saved' {
@@ -574,6 +653,73 @@ Describe 'Dev Drive package caches' -Tag Unit {
             $next[0].DriveActivityStatus | Should -Be 'UnknownProbeWindow'
         }
 
+        It 'reports an unknown probe window for a newly observed empty cache' {
+            [void][IO.Directory]::CreateDirectory($script:Definitions[0].TargetPath)
+            Mock Get-PackageCacheManagerExecutable { [pscustomobject]@{ Source = 'mock-manager.exe' } }
+            Mock Get-PackageCacheEffectivePath {
+                $variable = switch ($Manager) {
+                    'NuGet' { 'NUGET_PACKAGES' }
+                    'uv' { 'UV_CACHE_DIR' }
+                    'npm' { 'npm_config_cache' }
+                    'pip' { 'PIP_CACHE_DIR' }
+                }
+                [pscustomobject]@{ Path = $script:ExpectedPaths[$variable]; Status = 'Queried'; Detail = $null }
+            }
+            Mock Invoke-PackageCacheFunctionalProbe {
+                [pscustomobject]@{ Status = 'Passed'; CommandStatus = 'Passed'; CacheEvidenceStatus = 'Verified' }
+            }
+            Mock Get-PackageCacheSnapshotAfterProbe {
+                [pscustomobject]@{
+                    Complete = $false; Comparable = $false; ChangedCount = $null
+                    ChangedPaths = @(); AllChangedPaths = @(); ChangedAtUtc = $null; Files = @{}
+                }
+            }
+
+            $result = @(Test-DevDrivePackageCache)
+
+            $result[0].DriveActivityStatus | Should -Be 'UnknownProbeWindow'
+            $result[0].Messages -join ' ' | Should -Match 'Activity is uncertain'
+        }
+
+        It 'saves completed probe observations and marks a failed probe window unknown' {
+            $npm = $script:Definitions[2]
+            [void][IO.Directory]::CreateDirectory($npm.TargetPath)
+            $npmFile = Join-Path $npm.TargetPath 'existing-entry'
+            Set-Content -LiteralPath $npmFile -Value 'old'
+            [IO.File]::SetLastWriteTimeUtc($npmFile, [datetime]::UtcNow.AddDays(-45))
+            $before = @(Test-DevDrivePackageCache -Quick)
+            Mock Get-PackageCacheManagerExecutable { [pscustomobject]@{ Source = 'mock-manager.exe' } }
+            Mock Get-PackageCacheEffectivePath {
+                $variable = switch ($Manager) {
+                    'NuGet' { 'NUGET_PACKAGES' }
+                    'uv' { 'UV_CACHE_DIR' }
+                    'npm' { 'npm_config_cache' }
+                    'pip' { 'PIP_CACHE_DIR' }
+                }
+                [pscustomobject]@{ Path = $script:ExpectedPaths[$variable]; Status = 'Queried'; Detail = $null }
+            }
+            Mock Invoke-PackageCacheFunctionalProbe {
+                if ($Manager -eq 'npm') {
+                    Set-Content -LiteralPath (Join-Path $TargetPath 'existing-entry') -Value 'probe-write'
+                }
+                if ($Manager -eq 'pip') {
+                    [void][IO.Directory]::CreateDirectory($TargetPath)
+                    Set-Content -LiteralPath (Join-Path $TargetPath 'uncertain-entry') -Value 'probe-write'
+                    throw 'Could not stop the probe process tree.'
+                }
+                [pscustomobject]@{ Status = 'Passed'; CommandStatus = 'Passed'; CacheEvidenceStatus = 'Verified' }
+            }
+
+            { Test-DevDrivePackageCache } | Should -Throw '*Could not stop the probe process tree*'
+
+            $state = Read-PackageCacheState -Path (Get-PackageCacheStatePath)
+            $state.Caches['npm:D'].ProbeLastActivityUtc | Should -Not -BeNullOrEmpty
+            $state.Caches['pip:D'].UnknownProbeActivityUtc | Should -Not -BeNullOrEmpty
+            $after = @(Test-DevDrivePackageCache -Quick)
+            $after[2].DriveLastActivityUtc | Should -Be $before[2].DriveLastActivityUtc
+            $after[3].DriveActivityStatus | Should -Be 'UnknownProbeWindow'
+        }
+
         It 'does not attribute another manager probe write to the next manager' {
             $npmCache = $script:Definitions[2]
             [void][IO.Directory]::CreateDirectory($npmCache.DefaultPath)
@@ -664,6 +810,18 @@ Describe 'Dev Drive package caches' -Tag Unit {
                 Select-Object -First 1
             if (-not $dotnet) {
                 Set-ItResult -Skipped -Because 'The .NET SDK is not installed.'
+                return
+            }
+            $sdk = Invoke-PackageCacheProcess -FilePath $dotnet.Source -Arguments @('--version') `
+                -WorkingDirectory $script:TestDriveRoot -TimeoutSeconds 10
+            if ($sdk.TimedOut) { throw 'Timed out checking the selected .NET SDK.' }
+            if ($sdk.ExitCode -ne 0) {
+                Set-ItResult -Skipped -Because 'No .NET SDK is selected for the test directory.'
+                return
+            }
+            if ($sdk.Output -notmatch '^(\d+)\.') { throw "Unrecognized .NET SDK version: $($sdk.Output)" }
+            if ([int]$Matches[1] -lt 8) {
+                Set-ItResult -Skipped -Because 'MSBuild -getProperty requires .NET SDK 8 or later.'
                 return
             }
             @'
@@ -798,6 +956,24 @@ Describe 'Dev Drive package caches' -Tag Unit {
             $evidence.Exists | Should -BeTrue
         }
 
+        It 'requires a cached pip wheel rather than only cached metadata' {
+            $script:PipEvidenceOutput = @'
+Using cached packaging-24.2-py3-none-any.whl.metadata (3.2 kB)
+Downloading packaging-24.2-py3-none-any.whl (65 kB)
+'@
+            Mock Invoke-PackageCacheProcess {
+                [pscustomobject]@{ ExitCode = 0; TimedOut = $false; Output = $script:PipEvidenceOutput; Error = '' }
+            }
+            $parameters = @{
+                Manager = 'pip'; Executable = 'python'; TargetPath = $script:Definitions[3].TargetPath
+                WorkingDirectory = $script:TestDriveRoot; TemporaryDirectory = $script:HealthTestRoot
+            }
+
+            (Get-PackageCacheProbeEvidence @parameters).Exists | Should -BeFalse
+            $script:PipEvidenceOutput = 'Using cached packaging-24.2-py3-none-any.whl (65 kB)'
+            (Get-PackageCacheProbeEvidence @parameters).Exists | Should -BeTrue
+        }
+
         It 'runs the functional probe from the caller directory and removes its workspace' {
             $cache = $script:Definitions[0]
             [void][IO.Directory]::CreateDirectory($cache.TargetPath)
@@ -831,12 +1007,53 @@ Describe 'Dev Drive package caches' -Tag Unit {
             Set-Content -LiteralPath $scriptPath -Value $command -Encoding ASCII
 
             $result = Invoke-PackageCacheProcess -FilePath $scriptPath -Arguments @() `
-                -WorkingDirectory $script:HealthTestRoot -TimeoutSeconds 1
+                -WorkingDirectory $script:HealthTestRoot -TimeoutSeconds 6
 
             $result.TimedOut | Should -BeTrue
             $childPidPath | Should -Exist
             $childPid = [int](Get-Content -LiteralPath $childPidPath -Raw)
             Get-Process -Id $childPid -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        }
+
+        It 'bounds output reads when an exited command leaves a child holding the pipes' {
+            $childPidPath = Join-Path $script:HealthTestRoot 'pipe-child-process-id.txt'
+            $quotedChildPidPath = $childPidPath.Replace("'", "''")
+            $command = @"
+@echo off
+start "" /b powershell.exe -NoProfile -Command "`$PID | Set-Content -LiteralPath '$quotedChildPidPath'; Start-Sleep -Seconds 30"
+:wait
+if not exist "$childPidPath" goto wait
+exit /b 0
+"@
+            $scriptPath = Join-Path $script:HealthTestRoot 'leave-pipes-open.cmd'
+            Set-Content -LiteralPath $scriptPath -Value $command -Encoding ASCII
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            $result = $null
+            $failure = $null
+            try {
+                try {
+                    $result = Invoke-PackageCacheProcess -FilePath $scriptPath -Arguments @() `
+                        -WorkingDirectory $script:HealthTestRoot -TimeoutSeconds 6
+                }
+                catch { $failure = $_ }
+                $timer.Stop()
+
+                $childPidPath | Should -Exist
+                $timer.Elapsed.TotalSeconds | Should -BeLessThan 15
+                if ($failure) { $failure.Exception.Message | Should -Match 'output streams timed out' }
+                else {
+                    $result.TimedOut | Should -BeTrue
+                    $result.Error | Should -Match 'Output streams timed out'
+                }
+            }
+            finally {
+                if ([IO.File]::Exists($childPidPath)) {
+                    $childPid = [int](Get-Content -LiteralPath $childPidPath -Raw)
+                    if (Get-Process -Id $childPid -ErrorAction SilentlyContinue) {
+                        Stop-Process -Id $childPid -Force
+                    }
+                }
+            }
         }
 
         It 'passes batch-command arguments containing shell metacharacters unchanged' {

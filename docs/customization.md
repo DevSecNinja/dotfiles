@@ -303,10 +303,11 @@ cannot override these variables.
 Chezmoi runs a warning-only quick health check during Windows applies, at most
 once per day. It compares user and current-process environment values, records
 bounded snapshots of the four Dev Drive caches and their former C: locations,
-and reports old-cache files that changed since their previous observation. Its state is
-stored in `%LOCALAPPDATA%\dotfiles\package-cache-health.json`, outside the
-managed dotfiles. A complete scan establishes the comparison baseline; an
-incomplete first scan is not treated as one, so the next complete scan only
+and reports old-cache files that changed since their previous observation. Its
+state is stored in `%LOCALAPPDATA%\dotfiles\package-cache-health.json`, with a
+companion `.lock` file, outside the managed dotfiles. A complete scan establishes
+the comparison baseline. An incomplete first scan is not treated as one, so the
+next complete scan only
 establishes it and cannot report previously unseen files as new growth. Changes
 to files observed in both scans can still be reported.
 Changing the selected cache path also establishes a fresh baseline rather than
@@ -314,9 +315,9 @@ reusing activity from the previous drive.
 Partial scans report recent writes they observed, but report activity as unknown
 when they find no recent writes; they never infer inactivity from an incomplete
 snapshot. The check retains observed metadata up to the entry limit, or the size
-of previously retained history if larger. If that history must be reset, activity can
-remain unknown until the uncertain window ages out or a later organic change is
-observed.
+of previously retained history if larger. If that history must be reset,
+activity can remain unknown until the uncertain window ages out or a later
+organic change is observed.
 
 The full on-demand check queries each installed manager from the current
 directory, so project-local settings are included, and runs a bounded
@@ -354,6 +355,7 @@ evidence reports `ProbeCommandStatus` separately from
 succeeds but a package-specific cache hit cannot be confirmed. Evidence is
 specific to each pinned probe, not the mere presence of unrelated files. The
 before and after snapshots are taken around each manager's own probe.
+For pip, a cached wheel is required; cached metadata alone is not sufficient.
 
 Activity is based on cache-file write timestamps and changes since each file was
 last observed; a confirmed metadata change counts as activity at observation time
@@ -371,6 +373,9 @@ baseline without classifying those writes as organic. Activity remains unknown
 until the uncertain window ages out or a later organic change is observed.
 Timed-out commands are stopped with their child process tree; a failure to
 confirm termination is reported as an error rather than a normal timeout result.
+The same deadline also bounds output reads, including when a child keeps a
+stream open after its parent exits. If a probe errors, completed observations
+are saved and the failed probe window is marked unknown.
 If the state file cannot be saved, completed diagnostics are still returned with
 `StateSaveStatus = 'Failed'` and an explicit error; the check does not imply the
 baseline or throttle timestamp was persisted.

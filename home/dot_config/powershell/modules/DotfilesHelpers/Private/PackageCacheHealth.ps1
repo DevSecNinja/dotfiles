@@ -90,12 +90,39 @@ function Write-PackageCacheState {
     $directory = Split-Path -Path $Path -Parent
     [void][IO.Directory]::CreateDirectory($directory)
     $temporaryPath = "$Path.$([guid]::NewGuid().ToString('N')).tmp"
+    $lock = $null
+    $timer = [Diagnostics.Stopwatch]::StartNew()
     try {
+        while (-not $lock) {
+            try {
+                $lock = [IO.File]::Open("$Path.lock", [IO.FileMode]::OpenOrCreate,
+                    [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+            }
+            catch [IO.IOException] {
+                if ($timer.ElapsedMilliseconds -ge 5000) {
+                    throw "Could not lock package-cache state '$Path' within five seconds: $($_.Exception.Message)"
+                }
+                Start-Sleep -Milliseconds 50
+            }
+        }
+        $current = Read-PackageCacheState -Path $Path
+        $newestQuickCheck = $null
+        foreach ($timestamp in @($State.LastQuickCheckUtc, $current.LastQuickCheckUtc)) {
+            if (-not $timestamp) { continue }
+            try { $parsed = ConvertTo-PackageCacheUtcDateTime $timestamp }
+            catch {
+                Write-Warning "Package-cache health throttle timestamp is invalid. $($_.Exception.Message)"
+                continue
+            }
+            if ($null -eq $newestQuickCheck -or $parsed -gt $newestQuickCheck) { $newestQuickCheck = $parsed }
+        }
+        if ($newestQuickCheck) { $State.LastQuickCheckUtc = $newestQuickCheck.ToString('o') }
         $State | ConvertTo-Json -Depth 12 |
             Set-Content -LiteralPath $temporaryPath -Encoding UTF8 -ErrorAction Stop
         Move-Item -LiteralPath $temporaryPath -Destination $Path -Force -ErrorAction Stop
     }
     finally {
+        if ($lock) { $lock.Dispose() }
         if (Test-Path -LiteralPath $temporaryPath) {
             Remove-Item -LiteralPath $temporaryPath -Force -ErrorAction SilentlyContinue
         }
@@ -219,7 +246,8 @@ function Get-PackageCacheSnapshotChange {
             if ($IgnoreNewFiles) { continue }
         }
         elseif ($previous.Length -eq $file.Value.Length -and
-            $previous.LastWriteUtc -eq $file.Value.LastWriteUtc) { continue }
+            (ConvertTo-PackageCacheUtcDateTime $previous.LastWriteUtc) -eq
+            (ConvertTo-PackageCacheUtcDateTime $file.Value.LastWriteUtc)) { continue }
 
         $changed.Add($file.Key)
     }
@@ -334,7 +362,8 @@ function Update-PackageCacheProbeState {
             $before = Get-PackageCacheFileEntry -Files $Snapshot.BeforeFiles -Path $path
             $unchangedBeforeProbe = (-not $previous -and -not $before) -or
                 ($previous -and $before -and $previous.Length -eq $before.Length -and
-                    $previous.LastWriteUtc -eq $before.LastWriteUtc)
+                    (ConvertTo-PackageCacheUtcDateTime $previous.LastWriteUtc) -eq
+                    (ConvertTo-PackageCacheUtcDateTime $before.LastWriteUtc))
             if (-not $unchangedBeforeProbe) { continue }
             $file = Get-PackageCacheFileEntry -Files $Snapshot.Files -Path $path
             if ($file) { $files[$path] = $file }
@@ -587,6 +616,7 @@ function Invoke-PackageCacheProcess {
         }
         $outputTask = $process.StandardOutput.ReadToEndAsync()
         $errorTask = $process.StandardError.ReadToEndAsync()
+        $timer = [Diagnostics.Stopwatch]::StartNew()
         if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
             try { Invoke-PackageCacheProcessTreeTermination -Process $process }
             catch {
@@ -594,7 +624,14 @@ function Invoke-PackageCacheProcess {
             }
             return [pscustomobject]@{ ExitCode = -1; TimedOut = $true; Output = ''; Error = "Timed out after $TimeoutSeconds seconds." }
         }
-        $process.WaitForExit()
+        $remaining = [int][Math]::Max(0, ($TimeoutSeconds * 1000) - $timer.ElapsedMilliseconds)
+        if (-not [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($outputTask, $errorTask), $remaining)) {
+            try { Invoke-PackageCacheProcessTreeTermination -Process $process }
+            catch {
+                throw "Process output streams timed out after $TimeoutSeconds seconds, and its process tree could not be stopped. $($_.Exception.Message)"
+            }
+            return [pscustomobject]@{ ExitCode = -1; TimedOut = $true; Output = ''; Error = "Output streams timed out after $TimeoutSeconds seconds." }
+        }
         [pscustomobject]@{
             ExitCode = $process.ExitCode
             TimedOut = $false
@@ -761,7 +798,7 @@ function Get-PackageCacheProbeEvidence {
                     '--only-binary=:all:', '--dest', $verificationDirectory, 'packaging==24.2', '-v') `
                 -WorkingDirectory $WorkingDirectory -TimeoutSeconds 20
             $exists = -not $result.TimedOut -and $result.ExitCode -eq 0 -and
-                $result.Output -match '(?im)Using cached .*packaging-24\.2'
+                $result.Output -match '(?im)^\s*Using cached\s+.*packaging-24\.2-[^\s/?#]+\.whl(?=$|[\s?#])'
             return [pscustomobject]@{
                 Exists = $exists
                 Detail = if ($exists) { $null } else { 'pip did not confirm a cached packaging==24.2 artifact in the target cache.' }
