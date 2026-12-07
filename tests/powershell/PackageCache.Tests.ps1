@@ -283,6 +283,8 @@ Test-DevDrivePackageCache -BudgetMilliseconds 8000 -EntryLimit 100 | Out-Null
             $child = Start-Process -FilePath $shell -NoNewWindow -ArgumentList @('-NoProfile', '-NonInteractive',
                 '-EncodedCommand', $encoded) -PassThru -RedirectStandardOutput (Join-Path $script:HealthTestRoot 'probe-run.out') `
                 -RedirectStandardError (Join-Path $script:HealthTestRoot 'probe-run.err')
+            # Windows PowerShell 5.1 needs the handle to retain the exit code.
+            [void]$child.Handle
             try {
                 $timer = [Diagnostics.Stopwatch]::StartNew()
                 while (-not [IO.File]::Exists($ready) -and $timer.ElapsedMilliseconds -lt 15000) {
@@ -343,6 +345,8 @@ Write-PackageCacheState -Path '$quotedPath' -State `$state
                 $child = Start-Process -FilePath $shell -NoNewWindow -ArgumentList @('-NoProfile', '-NonInteractive',
                     '-EncodedCommand', $encoded) -PassThru -RedirectStandardOutput (Join-Path $script:HealthTestRoot 'state-writer.out') `
                     -RedirectStandardError (Join-Path $script:HealthTestRoot 'state-writer.err')
+                # Windows PowerShell 5.1 needs the handle to retain the exit code.
+                [void]$child.Handle
                 $timer = [Diagnostics.Stopwatch]::StartNew()
                 while (-not [IO.File]::Exists($ready) -and $timer.ElapsedMilliseconds -lt 10000) {
                     Start-Sleep -Milliseconds 50
