@@ -216,6 +216,70 @@ function Get-WingetSoakedVersion {
     return @($entries | Where-Object { $_ -and $_.type -eq 'dir' } | ForEach-Object { [string]$_.name })
 }
 
+function Get-WingetVersionPublishedDate {
+    <#
+    .SYNOPSIS
+        Private helper: when a package version's manifest landed in winget-pkgs.
+    .DESCRIPTION
+        Returns the UTC date of the oldest master commit touching the version
+        folder, or $null when it cannot be determined. Display only, so callers
+        must not base the soak decision on it.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$PackageId,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Version
+    )
+
+    $path = [uri]::EscapeDataString("$(Get-WingetManifestPath -PackageId $PackageId)/$Version")
+    $commits = @(Invoke-WingetPkgsApi -Endpoint "repos/microsoft/winget-pkgs/commits?sha=master&path=$path&per_page=100" | Where-Object { $_ })
+    # A full page may be truncated, so its last commit is not provably the oldest.
+    if ($commits.Count -eq 0 -or $commits.Count -ge 100) {
+        return $null
+    }
+
+    $date = $commits[-1].commit.committer.date
+    if ($date -is [datetime]) {
+        return $date.ToUniversalTime()
+    }
+    $parsed = [datetimeoffset]::MinValue
+    if ([datetimeoffset]::TryParse([string]$date, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsed)) {
+        return $parsed.UtcDateTime
+    }
+    return $null
+}
+
+function Format-WingetAge {
+    # Private helper: '3 days old', '5 hours old' or 'under an hour old'; $null
+    # when Published is implausibly far in the future.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [datetime]$Published,
+
+        [Parameter(Mandatory = $true)]
+        [datetime]$Now
+    )
+
+    $age = $Now.ToUniversalTime() - $Published.ToUniversalTime()
+    if ($age.TotalHours -le -1) {
+        return $null
+    }
+    if ($age.TotalDays -ge 1) {
+        $days = [int][math]::Floor($age.TotalDays)
+        return $(if ($days -eq 1) { '1 day old' } else { "$days days old" })
+    }
+    if ($age.TotalHours -ge 1) {
+        $hours = [int][math]::Floor($age.TotalHours)
+        return $(if ($hours -eq 1) { '1 hour old' } else { "$hours hours old" })
+    }
+    return 'under an hour old'
+}
+
 function Select-WingetSoakTarget {
     <#
     .SYNOPSIS
@@ -284,6 +348,8 @@ function Get-WingetSoakPlan {
         $refError = $_.Exception.Message
     }
 
+    $plan = [System.Collections.Generic.List[object]]::new()
+    $tooFresh = [System.Collections.Generic.List[object]]::new()
     foreach ($package in $Packages) {
         $newest = @($package.AvailableVersions) | Select-Object -First 1
         $item = [PSCustomObject]@{
@@ -302,6 +368,7 @@ function Get-WingetSoakPlan {
                 $item.Target = Select-WingetSoakTarget -Package $package -SoakedVersions $soaked
                 if (-not $item.Target) {
                     $item.Reason = "no update is $SoakDays+ days old yet (newest: $newest)"
+                    $tooFresh.Add($item)
                 }
             }
             catch {
@@ -314,8 +381,27 @@ function Get-WingetSoakPlan {
             Write-Warning "Skipping $($package.Id): $($item.Reason)"
         }
 
-        $item
+        $plan.Add($item)
     }
+
+    # Display-only age lookups run after every soak decision is made, so they
+    # cannot spend API quota that a later package's soak check needs.
+    foreach ($item in $tooFresh) {
+        try {
+            $published = Get-WingetVersionPublishedDate -PackageId $item.Id -Version $item.Newest
+            if ($published) {
+                $age = Format-WingetAge -Published $published -Now (Get-Date)
+                if ($age) {
+                    $item.Reason = "no update is $SoakDays+ days old yet (newest: $($item.Newest), $age)"
+                }
+            }
+        }
+        catch {
+            Write-Verbose "Could not determine the age of $($item.Id) $($item.Newest): $($_.Exception.Message)"
+        }
+    }
+
+    foreach ($item in $plan) { $item }
 }
 
 function Invoke-WingetCountdown {

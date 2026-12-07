@@ -312,6 +312,8 @@ Describe "DotfilesHelpers Module" {
             'Invoke-WingetPkgsApi'
             'Get-WingetSoakCutoffRef'
             'Get-WingetSoakedVersion'
+            'Get-WingetVersionPublishedDate'
+            'Format-WingetAge'
             'Select-WingetSoakTarget'
             'Get-WingetSoakPlan'
             'Invoke-WingetCountdown'

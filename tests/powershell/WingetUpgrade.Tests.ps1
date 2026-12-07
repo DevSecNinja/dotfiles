@@ -229,6 +229,13 @@ Describe "Winget Soak" -Tag "Unit" {
                 Select-WingetSoakTarget -Package $Pkg -SoakedVersions @('0.9.0', '1.0.0') | Should -BeNullOrEmpty
             }
         }
+
+        It "omits the age when the published date is in the future" {
+            InModuleScope DotfilesHelpers -Parameters @{ Now = $script:FixedNow } {
+                Format-WingetAge -Published $Now.AddHours(3) -Now $Now | Should -BeNullOrEmpty
+                Format-WingetAge -Published $Now.AddMinutes(5) -Now $Now | Should -Be 'under an hour old'
+            }
+        }
     }
 
     Context "GitHub API transport" {
@@ -327,6 +334,70 @@ Describe "Winget Soak" -Tag "Unit" {
             Should -Invoke Update-WinGetPackage -ModuleName DotfilesHelpers -Times 0 -ParameterFilter { $Id -eq 'Too.Fresh' }
             ($script:hostOutput -join "`n") | Should -Match 'Too\.Fresh\s+no update is 7\+ days old yet \(newest: 2\.1\.0\)'
             ($script:hostOutput -join "`n") | Should -Match "Next: run 'czu' to update and apply your dotfiles"
+        }
+
+        It "shows how old the newest skipped version is (<Expected>)" -TestCases @(
+            @{ Hours = 75; Expected = '3 days old' }
+            @{ Hours = 5; Expected = '5 hours old' }
+        ) {
+            $script:publishedAt = $script:FixedNow.AddHours(-$Hours).ToString('yyyy-MM-ddTHH:mm:ssZ')
+            Mock Invoke-WingetPkgsApi {
+                if ($Endpoint -like '*/commits?*path=*') {
+                    return @(
+                        [PSCustomObject]@{ commit = [PSCustomObject]@{ committer = [PSCustomObject]@{ date = '2026-11-20T11:00:00Z' } } }
+                        [PSCustomObject]@{ commit = [PSCustomObject]@{ committer = [PSCustomObject]@{ date = $script:publishedAt } } }
+                    )
+                }
+                if ($Endpoint -like '*/commits*') { return [PSCustomObject]@{ sha = 'cutoff-sha' } }
+                if ($Endpoint -like '*/o/Old/Enough*') {
+                    return @('1.0.0', '1.1.0') | ForEach-Object { [PSCustomObject]@{ name = $_; type = 'dir' } }
+                }
+                return [PSCustomObject]@{ name = '2.0.0'; type = 'dir' }
+            } -ModuleName DotfilesHelpers
+
+            Invoke-WingetUpgrade -Force -CountdownSeconds 0 -WhatIf
+
+            ($script:hostOutput -join "`n") | Should -Match "Too\.Fresh\s+no update is 7\+ days old yet \(newest: 2\.1\.0, $Expected\)"
+            Should -Invoke Invoke-WingetPkgsApi -ModuleName DotfilesHelpers -Times 1 -Exactly -ParameterFilter { $Endpoint -like '*path=*' }
+            Should -Invoke Invoke-WingetPkgsApi -ModuleName DotfilesHelpers -Times 1 -Exactly -ParameterFilter { $Endpoint -like '*path=manifests%2Ft%2FToo%2FFresh%2F2.1.0&*' }
+        }
+
+        It "looks up ages only after every soak check so it cannot starve them" {
+            $script:testPackages = @($script:testPackages[1], $script:testPackages[0])
+            $script:endpoints = [System.Collections.Generic.List[string]]::new()
+            Mock Invoke-WingetPkgsApi {
+                $script:endpoints.Add($Endpoint)
+                if ($Endpoint -like '*/commits?*path=*') { return $null }
+                if ($Endpoint -like '*/commits*') { return [PSCustomObject]@{ sha = 'cutoff-sha' } }
+                if ($Endpoint -like '*/o/Old/Enough*') {
+                    return @('1.0.0', '1.1.0') | ForEach-Object { [PSCustomObject]@{ name = $_; type = 'dir' } }
+                }
+                return [PSCustomObject]@{ name = '2.0.0'; type = 'dir' }
+            } -ModuleName DotfilesHelpers
+
+            Invoke-WingetUpgrade -Force -CountdownSeconds 0 -WhatIf
+
+            $script:endpoints[-1] | Should -BeLike '*path=manifests%2Ft%2FToo%2FFresh%2F2.1.0&*'
+            @($script:endpoints | Where-Object { $_ -like '*path=*' }).Count | Should -Be 1
+        }
+
+        It "keeps the skip reason unchanged and silent when the age lookup fails" {
+            Mock Invoke-WingetPkgsApi {
+                if ($Endpoint -like '*/commits?*path=*') { throw 'GitHub API rate limit reached' }
+                if ($Endpoint -like '*/commits*') { return [PSCustomObject]@{ sha = 'cutoff-sha' } }
+                if ($Endpoint -like '*/o/Old/Enough*') {
+                    return @('1.0.0', '1.1.0') | ForEach-Object { [PSCustomObject]@{ name = $_; type = 'dir' } }
+                }
+                return [PSCustomObject]@{ name = '2.0.0'; type = 'dir' }
+            } -ModuleName DotfilesHelpers
+
+            Invoke-WingetUpgrade -Force -CountdownSeconds 0 -WarningVariable warnings
+
+            $warnings | Should -BeNullOrEmpty
+            ($script:hostOutput -join "`n") | Should -Match 'Too\.Fresh\s+no update is 7\+ days old yet \(newest: 2\.1\.0\)'
+            Should -Invoke Update-WinGetPackage -ModuleName DotfilesHelpers -Times 1 -Exactly -ParameterFilter {
+                $Id -eq 'Old.Enough' -and $Version -eq '1.1.0'
+            }
         }
 
         It "suggests czu when no updates are available without invoking it" {
