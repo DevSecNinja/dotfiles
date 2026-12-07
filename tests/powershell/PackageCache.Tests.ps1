@@ -767,7 +767,11 @@ Describe 'Dev Drive package caches' -Tag Unit {
                 $env:DOTFILES_PACKAGE_CACHE_CHECK_INTERVAL_HOURS = 'invalid'
                 $scriptPath = Join-Path $script:HealthRepo 'home\.chezmoiscripts\windows\run_always_36-check-package-caches.ps1'
 
-                { . $scriptPath } | Should -Not -Throw
+                $warnings = [Collections.Generic.List[object]]::new()
+                { @(. $scriptPath 3>&1) | ForEach-Object { $warnings.Add($_) } } | Should -Not -Throw
+                @($warnings | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }).Count |
+                    Should -Be 1
+                "$($warnings[0])" | Should -Match 'DOTFILES_PACKAGE_CACHE_CHECK_INTERVAL_HOURS must be an integer from 0 to 8760\.'
             }
             finally {
                 $env:CHEZMOI_SOURCE_DIR = $originalSource
