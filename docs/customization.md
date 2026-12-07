@@ -313,6 +313,10 @@ Only one check runs at a time. An apply skips with a warning if another check
 is running; an on-demand check reports an error so it can be retried.
 Changing the selected cache path also establishes a fresh baseline rather than
 reusing activity from the previous drive.
+The check does not follow reparse points in cache roots, their ancestors, or
+scanned entries. A detected or uninspectable Dev Drive path is reported as
+unsafe, and its effective query and probe are skipped or invalidated. An
+incomplete scan cannot rule out links in entries it did not inspect.
 Partial scans report recent writes they observed, but report activity as unknown
 when they find no recent writes; they never infer inactivity from an incomplete
 snapshot. The check retains observed metadata up to the entry limit, or the size
@@ -355,7 +359,9 @@ evidence reports `ProbeCommandStatus` separately from
 `ProbeCacheEvidenceStatus`; `ProbeStatus` is `CacheUnverified` when the command
 succeeds but a package-specific cache hit cannot be confirmed. Evidence is
 specific to each pinned probe, not the mere presence of unrelated files. The
-before and after snapshots are taken around each manager's own probe.
+before and after snapshots cover each manager's effective-path query and probe,
+including failed queries, so their writes are not counted as organic activity.
+An exception preserves earlier observations and marks the affected window unknown.
 For pip, a cached wheel is required; cached metadata alone is not sufficient.
 
 Activity is based on cache-file write timestamps and changes since each file was

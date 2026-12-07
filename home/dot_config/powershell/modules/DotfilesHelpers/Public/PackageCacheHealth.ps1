@@ -113,113 +113,148 @@ function Invoke-PackageCacheHealthCheck {
         }
 
         if (-not $Quick) {
-            $manager = Get-PackageCacheManagerExecutable -Manager $cache.Manager
-            if (-not $manager) {
+            $manager = if (-not $driveObservation.PathUnsafe) {
+                Get-PackageCacheManagerExecutable -Manager $cache.Manager
+            }
+            if ($driveObservation.PathUnsafe) {
+                $effectiveStatus = 'UnsafePath'
+                $probeStatus = 'NotRunUnsafePath'
+                $messages.Add('The Dev Drive cache path could not be inspected safely; its effective query and functional probe were skipped.')
+            }
+            elseif (-not $manager) {
                 $effectiveStatus = 'Unavailable'
                 $probeStatus = 'Unavailable'
                 $probeCommandStatus = 'Unavailable'
                 $messages.Add("$($cache.Manager) command is not installed or not on PATH.")
             }
             else {
-                $effective = Get-PackageCacheEffectivePath -Manager $cache.Manager `
-                    -Executable $manager.Source -WorkingDirectory $workingDirectory
-                $effectiveStatus = $effective.Status
-                $effectivePath = $effective.Path
-                if ($effective.Status -ne 'Queried') {
-                    $messages.Add("$($cache.Manager) effective cache query: $($effective.Status). $($effective.Detail)")
-                }
-                elseif (-not (Test-PackageCachePathEqual -Left $effective.Path -Right $cache.TargetPath)) {
-                    $effectiveStatus = 'Mismatch'
-                    $messages.Add("$($cache.Manager) reports effective cache '$($effective.Path)', expected '$($cache.TargetPath)'.")
-                    $probeStatus = 'NotRunMismatch'
-                }
-                else {
-                    $probePathBudget = $pathBudget
+                $probePathBudget = $pathBudget
+                $probe = $null
+                $unsafeDriveSnapshot = $null
+                try {
                     $probeDriveBefore = Get-PackageCacheSnapshot -Path $cache.TargetPath `
                         -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
                         -BudgetMilliseconds $probePathBudget -EntryLimit $EntryLimit
                     $probeOldBefore = Get-PackageCacheSnapshot -Path $cache.DefaultPath `
                         -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
                         -BudgetMilliseconds $probePathBudget -EntryLimit $EntryLimit
-                    try {
-                        $probe = Invoke-PackageCacheFunctionalProbe -Manager $cache.Manager `
-                            -Executable $manager.Source -TargetPath $cache.TargetPath `
-                            -WorkingDirectory $workingDirectory
+                    if ($probeDriveBefore.PathUnsafe) {
+                        $unsafeDriveSnapshot = $probeDriveBefore
                     }
-                    catch {
-                        $probeFailure = $_
-                        foreach ($key in @("$($cache.Manager):D", "$($cache.Manager):C")) {
-                            if ($state.Caches.ContainsKey($key)) {
-                                Update-PackageCacheProbeState -Entry $state.Caches[$key] `
-                                    -Snapshot ([pscustomobject]@{ Comparable = $false })
+                    else {
+                        $effective = Get-PackageCacheEffectivePath -Manager $cache.Manager `
+                            -Executable $manager.Source -WorkingDirectory $workingDirectory
+                        $effectiveStatus = $effective.Status
+                        $effectivePath = $effective.Path
+                        if ($effective.Status -ne 'Queried') {
+                            $messages.Add("$($cache.Manager) effective cache query: $($effective.Status). $($effective.Detail)")
+                        }
+                        elseif (-not (Test-PackageCachePathEqual -Left $effective.Path -Right $cache.TargetPath)) {
+                            $effectiveStatus = 'Mismatch'
+                            $messages.Add("$($cache.Manager) reports effective cache '$($effective.Path)', expected '$($cache.TargetPath)'.")
+                            $probeStatus = 'NotRunMismatch'
+                        }
+                        else {
+                            $probe = Invoke-PackageCacheFunctionalProbe -Manager $cache.Manager `
+                                -Executable $manager.Source -TargetPath $cache.TargetPath `
+                                -WorkingDirectory $workingDirectory
+                            $probeStatus = $probe.Status
+                            $probeCommandStatus = $probe.CommandStatus
+                            $probeCacheEvidenceStatus = $probe.CacheEvidenceStatus
+                            if ($probe.EffectiveConfigStatus) {
+                                $effectiveStatus = $probe.EffectiveConfigStatus
+                                $effectivePath = $probe.EffectivePath
                             }
                         }
-                        try { Write-PackageCacheState -Path $statePath -State $state -StateLock $StateLock }
-                        catch {
-                            throw "Package-cache probe failed: $($probeFailure.Exception.Message) State could not be saved: $($_.Exception.Message)"
+
+                        $probeDriveChanges = Get-PackageCacheSnapshotAfterProbe `
+                            -Path $cache.TargetPath -BeforeSnapshot $probeDriveBefore `
+                            -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
+                            -BudgetMilliseconds $probePathBudget -EntryLimit $EntryLimit
+                        $probeOldChanges = Get-PackageCacheSnapshotAfterProbe `
+                            -Path $cache.DefaultPath -BeforeSnapshot $probeOldBefore `
+                            -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
+                            -BudgetMilliseconds $probePathBudget -EntryLimit $EntryLimit
+                        if ($probeDriveChanges.PathUnsafe) { $unsafeDriveSnapshot = $probeDriveChanges }
+                        if ($state.Caches.ContainsKey("$($cache.Manager):D")) {
+                            $driveState = $state.Caches["$($cache.Manager):D"]
+                            Update-PackageCacheProbeState -Entry $driveState -Snapshot $probeDriveChanges
+                            if (-not $probeDriveChanges.Comparable -and
+                                (-not $driveObservation.LastActivityUtc -or
+                                    (ConvertTo-PackageCacheUtcDateTime $driveObservation.LastActivityUtc) -lt $now.AddDays(-$InactiveDays))) {
+                                $driveObservation.ActivityUnknown = $true
+                                $driveObservation.ProbeActivityUnknown = $true
+                                $driveObservation.Inactive = $null
+                            }
+                            $probeDriveLastActivityUtc = $driveState.ProbeLastActivityUtc
                         }
-                        throw $probeFailure
+                        if ($state.Caches.ContainsKey("$($cache.Manager):C")) {
+                            $oldState = $state.Caches["$($cache.Manager):C"]
+                            Update-PackageCacheProbeState -Entry $oldState -Snapshot $probeOldChanges
+                            if (-not $probeOldChanges.Comparable) {
+                                $oldObservation.ActivityUnknown = $true
+                                $oldObservation.ProbeActivityUnknown = $true
+                            }
+                            $probeOldLastActivityUtc = $oldState.ProbeLastActivityUtc
+                        }
+                        $probeDCacheWrites = $probeDriveChanges.ChangedCount
+                        $probeOldCacheWrites = $probeOldChanges.ChangedCount
+                        if ($null -eq $probeDCacheWrites) {
+                            $messages.Add('Dev Drive cache changes during the query/probe window are unknown because the before/after snapshots were incomplete.')
+                        }
+                        elseif ($probeDCacheWrites -gt 0) {
+                            $messages.Add("Observed $probeDCacheWrites file(s) change in the Dev Drive cache during the query/probe window.")
+                        }
+                        if ($null -eq $probeOldCacheWrites) {
+                            $messages.Add('Old C: cache changes during the query/probe window are unknown because the before/after snapshots were incomplete.')
+                        }
+                        elseif ($probeOldCacheWrites -gt 0) {
+                            $messages.Add("Observed $probeOldCacheWrites file(s) change in the old C: cache during the query/probe window.")
+                        }
+                        if (-not $probeDriveBefore.Complete -or -not $probeOldBefore.Complete -or
+                            -not $probeDriveChanges.Complete -or -not $probeOldChanges.Complete) {
+                            $messages.Add('A before/after query/probe snapshot was incomplete; write locations may be unknown.')
+                        }
+                        if ($probe -and $probe.Status -eq 'CacheUnverified') {
+                            $messages.Add("$($cache.Manager) command succeeded, but cache-specific evidence is unverified. $($probe.Detail)")
+                        }
+                        elseif ($probe -and $probe.Status -ne 'Passed') {
+                            $messages.Add("$($cache.Manager) functional probe $($probe.Status). $($probe.Detail)")
+                        }
                     }
-                    $probeStatus = $probe.Status
-                    $probeCommandStatus = $probe.CommandStatus
-                    $probeCacheEvidenceStatus = $probe.CacheEvidenceStatus
-                    if ($probe.EffectiveConfigStatus) {
-                        $effectiveStatus = $probe.EffectiveConfigStatus
-                        $effectivePath = $probe.EffectivePath
+                }
+                catch {
+                    $probeFailure = $_
+                    foreach ($key in @("$($cache.Manager):D", "$($cache.Manager):C")) {
+                        if ($state.Caches.ContainsKey($key)) {
+                            Update-PackageCacheProbeState -Entry $state.Caches[$key] `
+                                -Snapshot ([pscustomobject]@{ Comparable = $false })
+                        }
                     }
-                    $probeDriveChanges = Get-PackageCacheSnapshotAfterProbe `
-                        -Path $cache.TargetPath -BeforeSnapshot $probeDriveBefore `
-                        -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
-                        -BudgetMilliseconds $probePathBudget -EntryLimit $EntryLimit
-                    $probeOldChanges = Get-PackageCacheSnapshotAfterProbe `
-                        -Path $cache.DefaultPath -BeforeSnapshot $probeOldBefore `
-                        -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
-                        -BudgetMilliseconds $probePathBudget -EntryLimit $EntryLimit
+                    try { Write-PackageCacheState -Path $statePath -State $state -StateLock $StateLock }
+                    catch {
+                        throw "Package-cache query or probe failed: $($probeFailure.Exception.Message) State could not be saved: $($_.Exception.Message)"
+                    }
+                    throw $probeFailure
+                }
+                if ($unsafeDriveSnapshot) {
+                    $driveObservation.Complete = $false
+                    $driveObservation.PathUnsafe = $true
+                    $driveObservation.Inactive = $null
+                    $driveObservation.ActivityUnknown = $true
+                    $driveObservation.TrackingActivityUnknown = $true
+                    $driveObservation.Errors = @($driveObservation.Errors + $unsafeDriveSnapshot.Errors)
                     if ($state.Caches.ContainsKey("$($cache.Manager):D")) {
                         $driveState = $state.Caches["$($cache.Manager):D"]
-                        Update-PackageCacheProbeState -Entry $driveState -Snapshot $probeDriveChanges
-                        if (-not $probeDriveChanges.Comparable -and
-                            (-not $driveObservation.LastActivityUtc -or
-                                (ConvertTo-PackageCacheUtcDateTime $driveObservation.LastActivityUtc) -lt $now.AddDays(-$InactiveDays))) {
-                            $driveObservation.ActivityUnknown = $true
-                            $driveObservation.ProbeActivityUnknown = $true
-                            $driveObservation.Inactive = $null
-                        }
-                        $probeDriveLastActivityUtc = $driveState.ProbeLastActivityUtc
+                        $driveState.CompleteBaseline = $false
+                        $driveState.Files = @{}
+                        $driveState.PartialFiles = $null
+                        $driveState.UnknownTrackingActivityUtc = [datetime]::UtcNow.ToString('o')
                     }
-                    if ($state.Caches.ContainsKey("$($cache.Manager):C")) {
-                        $oldState = $state.Caches["$($cache.Manager):C"]
-                        Update-PackageCacheProbeState -Entry $oldState -Snapshot $probeOldChanges
-                        if (-not $probeOldChanges.Comparable) {
-                            $oldObservation.ActivityUnknown = $true
-                            $oldObservation.ProbeActivityUnknown = $true
-                        }
-                        $probeOldLastActivityUtc = $oldState.ProbeLastActivityUtc
-                    }
-                    $probeDCacheWrites = $probeDriveChanges.ChangedCount
-                    $probeOldCacheWrites = $probeOldChanges.ChangedCount
-                    if ($null -eq $probeDCacheWrites) {
-                        $messages.Add('Dev Drive cache changes during the probe are unknown because the before/after snapshots were incomplete.')
-                    }
-                    elseif ($probeDCacheWrites -gt 0) {
-                        $messages.Add("Observed $probeDCacheWrites file(s) change in the Dev Drive cache during the probe window.")
-                    }
-                    if ($null -eq $probeOldCacheWrites) {
-                        $messages.Add('Old C: cache changes during the probe are unknown because the before/after snapshots were incomplete.')
-                    }
-                    elseif ($probeOldCacheWrites -gt 0) {
-                        $messages.Add("Observed $probeOldCacheWrites file(s) change in the old C: cache during the probe window.")
-                    }
-                    if (-not $probeDriveBefore.Complete -or -not $probeOldBefore.Complete -or
-                        -not $probeDriveChanges.Complete -or -not $probeOldChanges.Complete) {
-                        $messages.Add('A before/after probe snapshot was incomplete; probe write locations may be unknown.')
-                    }
-                    if ($probe.Status -eq 'CacheUnverified') {
-                        $messages.Add("$($cache.Manager) command succeeded, but cache-specific evidence is unverified. $($probe.Detail)")
-                    }
-                    elseif ($probe.Status -ne 'Passed') {
-                        $messages.Add("$($cache.Manager) functional probe $($probe.Status). $($probe.Detail)")
-                    }
+                    $effectiveStatus = 'UnsafePath'
+                    $probeStatus = if ($probe) { 'UnsafePath' } else { 'NotRunUnsafePath' }
+                    if ($probeCacheEvidenceStatus -eq 'Verified') { $probeCacheEvidenceStatus = 'Unverified' }
+                    $messages.Add("The Dev Drive cache path could not be inspected safely. $($unsafeDriveSnapshot.Errors -join '; ')")
                 }
             }
         }
@@ -251,7 +286,8 @@ function Invoke-PackageCacheHealthCheck {
             ProbeOldCacheWrites = $probeOldCacheWrites
             DriveLastActivityUtc = $driveObservation.LastActivityUtc
             DriveProbeLastActivityUtc = $probeDriveLastActivityUtc
-            DriveActivityStatus = if ($driveObservation.RecentWriteCount -gt 0 -and -not $driveObservation.Complete) {
+            DriveActivityStatus = if ($driveObservation.PathUnsafe) { 'UnknownIncompleteScan' }
+            elseif ($driveObservation.RecentWriteCount -gt 0 -and -not $driveObservation.Complete) {
                 'RecentWritesObservedIncompleteScan'
             }
             elseif (-not $driveObservation.Complete) { 'UnknownIncompleteScan' }

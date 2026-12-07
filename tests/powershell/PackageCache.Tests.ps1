@@ -873,6 +873,224 @@ Write-PackageCacheState -Path '$quotedPath' -State `$state
             $nextQuickCheck[2].OldCacheStatus | Should -Be 'ChangedSinceLastCheck'
         }
 
+        It 'does not attribute effective query writes to organic activity when queries fail or succeed' {
+            $cache = $script:Definitions[0]
+            foreach ($path in @($cache.TargetPath, $cache.DefaultPath)) {
+                [void][IO.Directory]::CreateDirectory($path)
+                $file = Join-Path $path 'query-entry'
+                Set-Content -LiteralPath $file -Value 'old'
+                [IO.File]::SetLastWriteTimeUtc($file, [datetime]::UtcNow.AddDays(-45))
+            }
+            $baseline = @(Test-DevDrivePackageCache -Quick)
+            $script:QueryFails = $true
+            Mock Get-PackageCacheManagerExecutable { [pscustomobject]@{ Source = 'mock-manager.exe' } }
+            Mock Get-PackageCacheEffectivePath {
+                $variable = switch ($Manager) {
+                    'NuGet' { 'NUGET_PACKAGES' }
+                    'uv' { 'UV_CACHE_DIR' }
+                    'npm' { 'npm_config_cache' }
+                    'pip' { 'PIP_CACHE_DIR' }
+                }
+                if ($Manager -eq 'NuGet') {
+                    foreach ($path in @($script:Definitions[0].TargetPath, $script:Definitions[0].DefaultPath)) {
+                        Set-Content -LiteralPath (Join-Path $path 'query-entry') -Value "query-$script:QueryFails"
+                    }
+                    if ($script:QueryFails) {
+                        return [pscustomobject]@{ Path = $null; Status = 'QueryFailed'; Detail = 'query failed' }
+                    }
+                }
+                [pscustomobject]@{ Path = $script:ExpectedPaths[$variable]; Status = 'Queried'; Detail = $null }
+            }
+            Mock Invoke-PackageCacheFunctionalProbe {
+                [pscustomobject]@{ Status = 'Passed'; CommandStatus = 'Passed'; CacheEvidenceStatus = 'Verified' }
+            }
+
+            $failed = @(Test-DevDrivePackageCache)
+            $afterFailure = @(Test-DevDrivePackageCache -Quick)
+            $failed[0].EffectiveConfigStatus | Should -Be 'QueryFailed'
+            $failed[0].ProbeStatus | Should -Be 'NotRun'
+            $failed[0].ProbeDCacheWrites | Should -Be 1
+            $afterFailure[0].DriveLastActivityUtc | Should -Be $baseline[0].DriveLastActivityUtc
+            $afterFailure[0].OldCacheStatus | Should -Be 'NoChangeObserved'
+
+            $script:QueryFails = $false
+            $succeeded = @(Test-DevDrivePackageCache)
+            $afterSuccess = @(Test-DevDrivePackageCache -Quick)
+            $succeeded[0].ProbeStatus | Should -Be 'Passed'
+            $succeeded[0].ProbeDCacheWrites | Should -Be 1
+            $afterSuccess[0].DriveLastActivityUtc | Should -Be $baseline[0].DriveLastActivityUtc
+            $afterSuccess[0].OldCacheStatus | Should -Be 'NoChangeObserved'
+        }
+
+        It 'saves completed probes and marks the window unknown when an effective query throws' {
+            $npm = $script:Definitions[2]
+            $pip = $script:Definitions[3]
+            foreach ($cache in @($npm, $pip)) {
+                [void][IO.Directory]::CreateDirectory($cache.TargetPath)
+                $file = Join-Path $cache.TargetPath 'existing-entry'
+                Set-Content -LiteralPath $file -Value 'old'
+                [IO.File]::SetLastWriteTimeUtc($file, [datetime]::UtcNow.AddDays(-45))
+            }
+            $before = @(Test-DevDrivePackageCache -Quick)
+            Mock Get-PackageCacheManagerExecutable { [pscustomobject]@{ Source = 'mock-manager.exe' } }
+            Mock Get-PackageCacheEffectivePath {
+                if ($Manager -eq 'pip') {
+                    Set-Content -LiteralPath (Join-Path $script:Definitions[3].TargetPath 'existing-entry') -Value 'query-write'
+                    throw 'Could not stop the query process tree.'
+                }
+                $variable = switch ($Manager) {
+                    'NuGet' { 'NUGET_PACKAGES' }
+                    'uv' { 'UV_CACHE_DIR' }
+                    'npm' { 'npm_config_cache' }
+                }
+                [pscustomobject]@{ Path = $script:ExpectedPaths[$variable]; Status = 'Queried'; Detail = $null }
+            }
+            Mock Invoke-PackageCacheFunctionalProbe {
+                if ($Manager -eq 'npm') {
+                    Set-Content -LiteralPath (Join-Path $TargetPath 'existing-entry') -Value 'probe-write'
+                }
+                [pscustomobject]@{ Status = 'Passed'; CommandStatus = 'Passed'; CacheEvidenceStatus = 'Verified' }
+            }
+
+            { Test-DevDrivePackageCache } | Should -Throw '*Could not stop the query process tree*'
+
+            $state = Read-PackageCacheState -Path (Get-PackageCacheStatePath)
+            $state.Caches['npm:D'].ProbeLastActivityUtc | Should -Not -BeNullOrEmpty
+            $state.Caches['pip:D'].UnknownProbeActivityUtc | Should -Not -BeNullOrEmpty
+            $after = @(Test-DevDrivePackageCache -Quick)
+            $after[2].DriveLastActivityUtc | Should -Be $before[2].DriveLastActivityUtc
+            $after[3].DriveActivityStatus | Should -Be 'UnknownProbeWindow'
+        }
+
+        It 'does not trust or probe a cache beneath a redirected ancestor' -Skip:($env:OS -ne 'Windows_NT') {
+            $redirect = Join-Path $script:HealthTestRoot 'redirected-cache'
+            [void][IO.Directory]::CreateDirectory((Join-Path $redirect 'nuget'))
+            Set-Content -LiteralPath (Join-Path $redirect 'nuget\entry') -Value 'outside the Dev Drive'
+            [void][IO.Directory]::CreateDirectory((Split-Path -Path $script:CacheRoot -Parent))
+            $junction = Invoke-PackageCacheProcess -FilePath $env:ComSpec `
+                -Arguments @('/d', '/c', 'mklink', '/J', $script:CacheRoot, $redirect) `
+                -WorkingDirectory $script:HealthTestRoot -TimeoutSeconds 10
+            $junction.ExitCode | Should -Be 0
+            ([IO.File]::GetAttributes($script:CacheRoot) -band [IO.FileAttributes]::ReparsePoint) |
+                Should -Not -Be 0
+            ([IO.File]::GetAttributes($script:Definitions[0].TargetPath) -band [IO.FileAttributes]::ReparsePoint) |
+                Should -Be 0
+            Mock Get-Item {
+                [IO.DirectoryInfo]::new($LiteralPath)
+            }
+            Mock Get-PackageCacheManagerExecutable { [pscustomobject]@{ Source = 'mock-manager.exe' } }
+            Mock Get-PackageCacheEffectivePath {
+                [pscustomobject]@{ Path = $script:Definitions[0].TargetPath; Status = 'Queried'; Detail = $null }
+            }
+            Mock Invoke-PackageCacheFunctionalProbe {
+                [pscustomobject]@{ Status = 'Passed'; CommandStatus = 'Passed'; CacheEvidenceStatus = 'Verified' }
+            }
+
+            $quick = @(Test-DevDrivePackageCache -Quick)
+            $full = @(Test-DevDrivePackageCache)
+
+            $quick[0].ScanStatus | Should -Be 'Incomplete'
+            $quick[0].DriveActivityStatus | Should -Be 'UnknownIncompleteScan'
+            $quick[0].ScanErrors -join ' ' | Should -Match 'reparse point'
+            $full[0].EffectiveConfigStatus | Should -Be 'UnsafePath'
+            $full[0].ProbeStatus | Should -Be 'NotRunUnsafePath'
+            Should -Invoke Get-PackageCacheEffectivePath -Times 0 -Exactly
+            Should -Invoke Invoke-PackageCacheFunctionalProbe -Times 0 -Exactly
+
+            [IO.Directory]::Delete($script:CacheRoot)
+            [void][IO.Directory]::CreateDirectory($script:Definitions[0].TargetPath)
+            $file = Join-Path $script:Definitions[0].TargetPath 'old-entry'
+            Set-Content -LiteralPath $file -Value 'old'
+            [IO.File]::SetLastWriteTimeUtc($file, [datetime]::UtcNow.AddDays(-45))
+            $after = @(Test-DevDrivePackageCache -Quick)
+            $after[0].DriveActivityStatus | Should -Be 'UnknownTrackingWindow'
+        }
+
+        It 'does not probe a cache containing a discovered reparse point' -Skip:($env:OS -ne 'Windows_NT') {
+            $cache = $script:Definitions[0]
+            $redirect = Join-Path $script:HealthTestRoot 'redirected-entry'
+            [void][IO.Directory]::CreateDirectory($cache.TargetPath)
+            [void][IO.Directory]::CreateDirectory($redirect)
+            $junction = Invoke-PackageCacheProcess -FilePath $env:ComSpec `
+                -Arguments @('/d', '/c', 'mklink', '/J', (Join-Path $cache.TargetPath 'linked'), $redirect) `
+                -WorkingDirectory $script:HealthTestRoot -TimeoutSeconds 10
+            $junction.ExitCode | Should -Be 0
+            Mock Get-PackageCacheManagerExecutable { [pscustomobject]@{ Source = 'mock-manager.exe' } }
+            Mock Get-PackageCacheEffectivePath {
+                $variable = switch ($Manager) {
+                    'NuGet' { 'NUGET_PACKAGES' }
+                    'uv' { 'UV_CACHE_DIR' }
+                    'npm' { 'npm_config_cache' }
+                    'pip' { 'PIP_CACHE_DIR' }
+                }
+                [pscustomobject]@{ Path = $script:ExpectedPaths[$variable]; Status = 'Queried'; Detail = $null }
+            }
+            Mock Invoke-PackageCacheFunctionalProbe {
+                [pscustomobject]@{ Status = 'Passed'; CommandStatus = 'Passed'; CacheEvidenceStatus = 'Verified' }
+            }
+
+            $result = @(Test-DevDrivePackageCache)
+
+            $result[0].EffectiveConfigStatus | Should -Be 'UnsafePath'
+            $result[0].ProbeStatus | Should -Be 'NotRunUnsafePath'
+            $result[0].DriveActivityStatus | Should -Be 'UnknownIncompleteScan'
+            $result[0].ScanErrors -join ' ' | Should -Match 'Skipped reparse point'
+            Should -Invoke Get-PackageCacheEffectivePath -Times 0 -Exactly -ParameterFilter { $Manager -eq 'NuGet' }
+        }
+
+        It 'does not trust a cache that becomes unsafe during the query/probe window' -TestCases @(
+            @{ UnsafeOn = 2; ExpectedProbe = 'NotRunUnsafePath'; ExpectedEvidence = 'NotChecked' }
+            @{ UnsafeOn = 3; ExpectedProbe = 'UnsafePath'; ExpectedEvidence = 'Unverified' }
+        ) {
+            param($UnsafeOn, $ExpectedProbe, $ExpectedEvidence)
+
+            $script:DriveSnapshotCount = 0
+            $script:UnsafeSnapshotNumber = $UnsafeOn
+            Mock Get-PackageCacheSnapshot {
+                [pscustomobject]@{
+                    Exists = $false; Complete = $true; PathUnsafe = $false
+                    Files = @{}; Errors = @(); EntryCount = 0
+                }
+            }
+            Mock Get-PackageCacheSnapshot {
+                $script:DriveSnapshotCount++
+                if ($script:DriveSnapshotCount -eq $script:UnsafeSnapshotNumber) {
+                    return [pscustomobject]@{
+                        Exists = $true; Complete = $false; PathUnsafe = $true
+                        Files = @{}; Errors = @('Cache root is a reparse point'); EntryCount = 0
+                    }
+                }
+                [pscustomobject]@{
+                    Exists = $true; Complete = $true; PathUnsafe = $false
+                    Files = @{}; Errors = @(); EntryCount = 0
+                }
+            } -ParameterFilter { $Path -eq $script:Definitions[0].TargetPath }
+            Mock Get-PackageCacheManagerExecutable { [pscustomobject]@{ Source = 'mock-manager.exe' } }
+            Mock Get-PackageCacheEffectivePath {
+                $variable = switch ($Manager) {
+                    'NuGet' { 'NUGET_PACKAGES' }
+                    'uv' { 'UV_CACHE_DIR' }
+                    'npm' { 'npm_config_cache' }
+                    'pip' { 'PIP_CACHE_DIR' }
+                }
+                [pscustomobject]@{ Path = $script:ExpectedPaths[$variable]; Status = 'Queried'; Detail = $null }
+            }
+            Mock Invoke-PackageCacheFunctionalProbe {
+                [pscustomobject]@{ Status = 'Passed'; CommandStatus = 'Passed'; CacheEvidenceStatus = 'Verified' }
+            }
+
+            $result = @(Test-DevDrivePackageCache)
+
+            $result[0].EffectiveConfigStatus | Should -Be 'UnsafePath'
+            $result[0].ProbeStatus | Should -Be $ExpectedProbe
+            $result[0].ProbeCacheEvidenceStatus | Should -Be $ExpectedEvidence
+            $result[0].DriveActivityStatus | Should -Be 'UnknownIncompleteScan'
+            $result[0].ScanStatus | Should -Be 'Incomplete'
+            $result[0].ScanErrors -join ' ' | Should -Match 'reparse point'
+            $state = Read-PackageCacheState -Path (Get-PackageCacheStatePath)
+            $state.Caches['NuGet:D'].UnknownTrackingActivityUtc | Should -Not -BeNullOrEmpty
+        }
+
         It 'runs full probes only when effective manager paths match the Dev Drive' {
             Mock Get-PackageCacheManagerExecutable { [pscustomobject]@{ Source = 'mock-manager.exe' } }
             Mock Get-PackageCacheEffectivePath {

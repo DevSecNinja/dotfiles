@@ -141,18 +141,32 @@ function Get-PackageCacheSnapshot {
     $files = @{}
     $errors = [Collections.Generic.List[string]]::new()
     try {
+        Assert-PackageCacheNoReparsePoint -Path $Path -Purpose 'inspect cache'
+    }
+    catch {
+        return [pscustomobject]@{
+            Exists = [IO.Directory]::Exists($Path)
+            Complete = $false
+            PathUnsafe = $true
+            Files = $files
+            Errors = @($_.Exception.Message)
+            EntryCount = 0
+        }
+    }
+    try {
         $rootAttributes = [IO.File]::GetAttributes($Path)
     }
     catch [IO.DirectoryNotFoundException] {
-        return [pscustomobject]@{ Exists = $false; Complete = $true; Files = $files; Errors = @(); EntryCount = 0 }
+        return [pscustomobject]@{ Exists = $false; Complete = $true; PathUnsafe = $false; Files = $files; Errors = @(); EntryCount = 0 }
     }
     catch [IO.FileNotFoundException] {
-        return [pscustomobject]@{ Exists = $false; Complete = $true; Files = $files; Errors = @(); EntryCount = 0 }
+        return [pscustomobject]@{ Exists = $false; Complete = $true; PathUnsafe = $false; Files = $files; Errors = @(); EntryCount = 0 }
     }
     catch {
         return [pscustomobject]@{
             Exists = $false
             Complete = $false
+            PathUnsafe = $true
             Files = $files
             Errors = @("Could not inspect cache root '$Path': $($_.Exception.Message)")
             EntryCount = 0
@@ -162,6 +176,7 @@ function Get-PackageCacheSnapshot {
         return [pscustomobject]@{
             Exists = $true
             Complete = $false
+            PathUnsafe = $true
             Files = $files
             Errors = @("Cache root is a reparse point: $Path")
             EntryCount = 0
@@ -171,6 +186,7 @@ function Get-PackageCacheSnapshot {
         return [pscustomobject]@{
             Exists = $true
             Complete = $false
+            PathUnsafe = $true
             Files = $files
             Errors = @("Cache root is not a directory: $Path")
             EntryCount = 0
@@ -179,6 +195,7 @@ function Get-PackageCacheSnapshot {
 
     $entries = 0
     $complete = $true
+    $pathUnsafe = $false
     $pending = [Collections.Generic.Stack[string]]::new()
     $pending.Push($Path)
     while ($pending.Count -gt 0) {
@@ -198,6 +215,7 @@ function Get-PackageCacheSnapshot {
                     $attributes = [IO.File]::GetAttributes($child)
                     if ($attributes -band [IO.FileAttributes]::ReparsePoint) {
                         $complete = $false
+                        $pathUnsafe = $true
                         $errors.Add("Skipped reparse point: $child")
                         continue
                     }
@@ -227,6 +245,7 @@ function Get-PackageCacheSnapshot {
     [pscustomobject]@{
         Exists = $true
         Complete = $complete
+        PathUnsafe = $pathUnsafe
         Files = $files
         Errors = @($errors | Select-Object -First 5)
         EntryCount = $entries
@@ -279,6 +298,8 @@ function Get-PackageCacheSnapshotAfterProbe {
     else { [pscustomobject]@{ Count = $null; Paths = @(); AllPaths = @(); ObservedAtUtc = $null } }
     [pscustomobject]@{
         Complete = $snapshot.Complete
+        PathUnsafe = [bool]$snapshot.PathUnsafe
+        Errors = $snapshot.Errors
         Comparable = [bool]$comparable
         ChangedCount = $changes.Count
         ChangedPaths = $changes.Paths
@@ -464,6 +485,14 @@ function Get-PackageCacheObservation {
         elseif ($hasCompleteBaseline) { $nextFiles = $trackedFiles }
         else { $nextPartialFiles = $trackedFiles }
     }
+    if ($snapshot.PathUnsafe) {
+        $nextCompleteBaseline = $false
+        $nextFiles = @{}
+        $nextPartialFiles = $null
+        if ($null -eq $unknownTrackingActivityUtc -or $NowUtc -gt $unknownTrackingActivityUtc) {
+            $unknownTrackingActivityUtc = $NowUtc
+        }
+    }
     $noActivitySinceUtc = if ($lastActivityUtc) { $null }
     elseif ($previousEntry -and $previousEntry.NoActivitySinceUtc) {
         ConvertTo-PackageCacheUtcDateTime $previousEntry.NoActivitySinceUtc
@@ -502,6 +531,7 @@ function Get-PackageCacheObservation {
         Key = $Key
         Exists = $snapshot.Exists
         Complete = $snapshot.Complete
+        PathUnsafe = [bool]$snapshot.PathUnsafe
         EntryCount = $snapshot.EntryCount
         Errors = $snapshot.Errors
         HasBaseline = [bool]$hasCompleteBaseline
