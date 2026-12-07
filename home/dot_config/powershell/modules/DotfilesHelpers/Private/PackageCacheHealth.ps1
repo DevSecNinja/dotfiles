@@ -687,6 +687,21 @@ function Get-PackageCacheManagerExecutable {
         Select-Object -First 1
 }
 
+function Remove-PackageCacheWorkspace {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Removes a temporary workspace created by the current check.')]
+    param([string]$Path)
+
+    $cleanupPath = $Path
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -and -not $cleanupPath.StartsWith('\\?\')) {
+        if (-not [IO.Path]::IsPathRooted($cleanupPath)) { $cleanupPath = [IO.Path]::GetFullPath($cleanupPath) }
+        $cleanupPath = if ($cleanupPath.StartsWith('\\')) { '\\?\UNC\' + $cleanupPath.Substring(2) }
+        else { '\\?\' + $cleanupPath }
+    }
+    if ([IO.Directory]::Exists($cleanupPath)) {
+        Remove-Item -LiteralPath $cleanupPath -Recurse -Force -ErrorAction Stop
+    }
+}
+
 function New-PackageCacheNuGetProbeProject {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Creates a temporary project inside the probe workspace.')]
     param([string]$Directory)
@@ -729,10 +744,17 @@ function Get-PackageCacheEffectivePath {
 
         $temporaryDirectory = $null
         try {
-            if (-not $NuGetProjectPath) {
-                $temporaryDirectory = Join-Path $WorkingDirectory "dotfiles-cache-check-$([guid]::NewGuid().ToString('N'))"
-                [void][IO.Directory]::CreateDirectory($temporaryDirectory)
-                $NuGetProjectPath = New-PackageCacheNuGetProbeProject -Directory $temporaryDirectory
+            try {
+                if (-not $NuGetProjectPath) {
+                    $temporaryDirectory = Join-Path $WorkingDirectory "dotfiles-cache-check-$([guid]::NewGuid().ToString('N'))"
+                    [void][IO.Directory]::CreateDirectory($temporaryDirectory)
+                    $NuGetProjectPath = New-PackageCacheNuGetProbeProject -Directory $temporaryDirectory
+                }
+            }
+            catch {
+                return [pscustomobject]@{
+                    Path = $null; Status = 'QueryFailed'; Detail = "Could not evaluate NuGet restore settings: $($_.Exception.Message)"
+                }
             }
             $evaluation = Invoke-PackageCacheProcess -FilePath $Executable `
                 -Arguments @('msbuild', $NuGetProjectPath, '-getProperty:RestorePackagesPath', '-nologo') `
@@ -744,29 +766,31 @@ function Get-PackageCacheEffectivePath {
                     Detail = if ($evaluation.Error) { $evaluation.Error } else { $evaluation.Output }
                 }
             }
-            $restorePath = $evaluation.Output.Trim()
-            if ($restorePath) {
-                if ($restorePath -match '[\r\n]') {
-                    return [pscustomobject]@{
-                        Path = $null; Status = 'Unparsed'; Detail = "Could not parse evaluated RestorePackagesPath: $restorePath"
+            try {
+                $restorePath = $evaluation.Output.Trim()
+                if ($restorePath) {
+                    if ($restorePath -match '[\r\n]') {
+                        return [pscustomobject]@{
+                            Path = $null; Status = 'Unparsed'; Detail = "Could not parse evaluated RestorePackagesPath: $restorePath"
+                        }
                     }
+                    if (-not [IO.Path]::IsPathRooted($restorePath)) {
+                        $restorePath = [IO.Path]::GetFullPath(
+                            [IO.Path]::Combine((Split-Path -Path $NuGetProjectPath -Parent), $restorePath)
+                        )
+                    }
+                    $path = $restorePath
                 }
-                if (-not [IO.Path]::IsPathRooted($restorePath)) {
-                    $restorePath = [IO.Path]::GetFullPath(
-                        [IO.Path]::Combine((Split-Path -Path $NuGetProjectPath -Parent), $restorePath)
-                    )
-                }
-                $path = $restorePath
             }
-        }
-        catch {
-            return [pscustomobject]@{
-                Path = $null; Status = 'QueryFailed'; Detail = "Could not evaluate NuGet restore settings: $($_.Exception.Message)"
+            catch {
+                return [pscustomobject]@{
+                    Path = $null; Status = 'QueryFailed'; Detail = "Could not evaluate NuGet restore settings: $($_.Exception.Message)"
+                }
             }
         }
         finally {
-            if ($temporaryDirectory -and [IO.Directory]::Exists($temporaryDirectory)) {
-                try { Remove-Item -LiteralPath $temporaryDirectory -Recurse -Force -ErrorAction Stop }
+            if ($temporaryDirectory) {
+                try { Remove-PackageCacheWorkspace -Path $temporaryDirectory }
                 catch { Write-Warning "Could not remove NuGet query workspace '$temporaryDirectory': $($_.Exception.Message)" }
             }
         }
@@ -925,8 +949,8 @@ function Invoke-PackageCacheFunctionalProbe {
         }
     }
     finally {
-        if ([IO.Directory]::Exists($temporaryDirectory)) {
-            try { Remove-Item -LiteralPath $temporaryDirectory -Recurse -Force -ErrorAction Stop }
+        if ($temporaryDirectory) {
+            try { Remove-PackageCacheWorkspace -Path $temporaryDirectory }
             catch { Write-Warning "Could not remove package-cache probe workspace '$temporaryDirectory': $($_.Exception.Message)" }
         }
     }

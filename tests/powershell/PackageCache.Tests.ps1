@@ -1153,6 +1153,98 @@ Write-PackageCacheState -Path '$quotedPath' -State `$state
             $result.Path | Should -Be ([IO.Path]::GetFullPath((Join-Path $projectDirectory 'relative-cache')))
         }
 
+        It 'marks the NuGet query window unknown when MSBuild termination is unconfirmed on call <FailedInvocation>' -TestCases @(
+            @{ FailedInvocation = 1 }
+            @{ FailedInvocation = 2 }
+        ) {
+            param($FailedInvocation)
+            $cache = $script:Definitions[0]
+            [void][IO.Directory]::CreateDirectory($cache.TargetPath)
+            $file = Join-Path $cache.TargetPath 'existing-entry'
+            Set-Content -LiteralPath $file -Value 'old'
+            [IO.File]::SetLastWriteTimeUtc($file, [datetime]::UtcNow.AddDays(-45))
+            Test-DevDrivePackageCache -Quick | Out-Null
+            $script:FailedMSBuildInvocation = $FailedInvocation
+            $script:MSBuildInvocationCount = 0
+            Mock Get-PackageCacheManagerExecutable { [pscustomobject]@{ Source = 'mock-manager.exe' } }
+            Mock Invoke-PackageCacheProcess {
+                if ($Arguments[0] -eq 'msbuild') {
+                    $script:MSBuildInvocationCount++
+                    if ($script:MSBuildInvocationCount -eq $script:FailedMSBuildInvocation) {
+                        Set-Content -LiteralPath (Join-Path $script:Definitions[0].TargetPath 'existing-entry') -Value 'query-write'
+                        throw 'Process output streams timed out and its process tree could not be stopped.'
+                    }
+                    return [pscustomobject]@{ ExitCode = 0; TimedOut = $false; Output = ''; Error = '' }
+                }
+                [pscustomobject]@{
+                    ExitCode = 0; TimedOut = $false
+                    Output = "global-packages: $($script:ExpectedPaths['NUGET_PACKAGES'])"; Error = ''
+                }
+            }
+
+            Push-Location $script:TestDriveRoot
+            try {
+                { Test-DevDrivePackageCache } | Should -Throw '*process tree could not be stopped*'
+            }
+            finally { Pop-Location }
+
+            $state = Read-PackageCacheState -Path (Get-PackageCacheStatePath)
+            $state.Caches['NuGet:D'].UnknownProbeActivityUtc | Should -Not -BeNullOrEmpty
+            $after = @(Test-DevDrivePackageCache -Quick)
+            $after[0].DriveActivityStatus | Should -Be 'UnknownProbeWindow'
+            @(Get-ChildItem -LiteralPath $script:TestDriveRoot -Directory -Filter 'dotfiles-cache-check-*').Count |
+                Should -Be 0
+            Should -Invoke Invoke-PackageCacheProcess -Times 0 -Exactly -ParameterFilter { $Arguments[0] -eq 'restore' }
+        }
+
+        It 'reports a structured NuGet evaluation <ExpectedStatus> without throwing' -TestCases @(
+            @{ TimedOut = $true; ExitCode = -1; ExpectedStatus = 'TimedOut' }
+            @{ TimedOut = $false; ExitCode = 1; ExpectedStatus = 'QueryFailed' }
+        ) {
+            param($TimedOut, $ExitCode, $ExpectedStatus)
+            $script:EvaluationTimedOut = $TimedOut
+            $script:EvaluationExitCode = $ExitCode
+            Mock Invoke-PackageCacheProcess {
+                if ($Arguments[0] -eq 'msbuild') {
+                    return [pscustomobject]@{
+                        ExitCode = $script:EvaluationExitCode; TimedOut = $script:EvaluationTimedOut
+                        Output = ''; Error = 'evaluation did not succeed'
+                    }
+                }
+                [pscustomobject]@{
+                    ExitCode = 0; TimedOut = $false
+                    Output = "global-packages: $($script:ExpectedPaths['NUGET_PACKAGES'])"; Error = ''
+                }
+            }
+
+            $result = Get-PackageCacheEffectivePath -Manager NuGet -Executable 'dotnet.exe' `
+                -WorkingDirectory $script:TestDriveRoot
+
+            $result.Status | Should -Be $ExpectedStatus
+            $result.Detail | Should -Be 'evaluation did not succeed'
+            @(Get-ChildItem -LiteralPath $script:TestDriveRoot -Directory -Filter 'dotfiles-cache-check-*').Count |
+                Should -Be 0
+        }
+
+        It 'reports NuGet query workspace setup failures without running MSBuild' {
+            Mock Invoke-PackageCacheProcess {
+                [pscustomobject]@{
+                    ExitCode = 0; TimedOut = $false
+                    Output = "global-packages: $($script:ExpectedPaths['NUGET_PACKAGES'])"; Error = ''
+                }
+            }
+            Mock New-PackageCacheNuGetProbeProject { throw 'Cannot create probe project.' }
+
+            $result = Get-PackageCacheEffectivePath -Manager NuGet -Executable 'dotnet.exe' `
+                -WorkingDirectory $script:TestDriveRoot
+
+            $result.Status | Should -Be 'QueryFailed'
+            $result.Detail | Should -Match 'Cannot create probe project'
+            @(Get-ChildItem -LiteralPath $script:TestDriveRoot -Directory -Filter 'dotfiles-cache-check-*').Count |
+                Should -Be 0
+            Should -Invoke Invoke-PackageCacheProcess -Times 0 -Exactly -ParameterFilter { $Arguments[0] -eq 'msbuild' }
+        }
+
         It 'detects an inherited NuGet restore override using the installed SDK' {
             $dotnet = Get-Command dotnet -CommandType Application -ErrorAction SilentlyContinue |
                 Select-Object -First 1
@@ -1345,6 +1437,51 @@ Downloading packaging-24.2-py3-none-any.whl (65 kB)
             $script:ProbeWorkingDirectory | Should -Be $script:TestDriveRoot
             @(Get-ChildItem -LiteralPath $script:TestDriveRoot -Directory -Filter 'dotfiles-cache-check-*').Count |
                 Should -Be 0
+        }
+
+        It 'removes long probe paths without following junctions' -Skip:($env:OS -ne 'Windows_NT') {
+            $working = Join-Path $script:HealthTestRoot ('working-' + ('x' * 75))
+            $outside = Join-Path $script:HealthTestRoot 'outside-probe'
+            [void][IO.Directory]::CreateDirectory($working)
+            [void][IO.Directory]::CreateDirectory($outside)
+            $sentinel = Join-Path $outside 'sentinel.txt'
+            [IO.File]::WriteAllText($sentinel, 'preserve')
+            $script:GeneratedWorkspace = $null
+            $script:OutsideProbe = $outside
+            $script:LongProbeFileLength = 0
+            Mock Invoke-PackageCacheProcess {
+                [pscustomobject]@{ ExitCode = 0; TimedOut = $false; Output = '7.0.0'; Error = '' }
+            }
+            Mock Get-PackageCacheProbeEvidence {
+                $script:GeneratedWorkspace = $TemporaryDirectory
+                $nested = Join-Path $TemporaryDirectory ('nested-' + ('y' * 75))
+                [void][IO.Directory]::CreateDirectory("\\?\$nested")
+                $file = Join-Path $nested 'readonly.txt'
+                $script:LongProbeFileLength = $file.Length
+                [IO.File]::WriteAllText("\\?\$file", 'temporary')
+                [IO.File]::SetAttributes("\\?\$file", [IO.FileAttributes]::ReadOnly)
+                & $env:ComSpec /d /c mklink /J (Join-Path $TemporaryDirectory 'linked') $script:OutsideProbe | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw 'Could not create the probe junction.' }
+                [pscustomobject]@{ Exists = $true; Detail = $null }
+            }
+
+            try {
+                $output = @(Invoke-PackageCacheFunctionalProbe -Manager npm -Executable 'npm' `
+                        -TargetPath $script:Definitions[2].TargetPath -WorkingDirectory $working 3>&1)
+                $warnings = @($output | Where-Object { $_ -is [Management.Automation.WarningRecord] })
+                $result = @($output | Where-Object { $_ -isnot [Management.Automation.WarningRecord] })[0]
+
+                $result.Status | Should -Be 'Passed'
+                $script:LongProbeFileLength | Should -BeGreaterThan 260
+                $warnings.Count | Should -Be 0
+                [IO.Directory]::Exists($script:GeneratedWorkspace) | Should -BeFalse
+                [IO.File]::Exists($sentinel) | Should -BeTrue
+            }
+            finally {
+                if ($script:GeneratedWorkspace -and [IO.Directory]::Exists($script:GeneratedWorkspace)) {
+                    Remove-Item -LiteralPath "\\?\$($script:GeneratedWorkspace)" -Recurse -Force -ErrorAction Stop
+                }
+            }
         }
 
         It 'terminates child processes when a package-manager command times out' {

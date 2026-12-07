@@ -356,8 +356,8 @@ caches; their latest observed activity is reported separately as
 ordinary cache inactivity. When a recent probe write is the only observed
 activity, `DriveActivityStatus` reports `InactiveProbeWritesObserved` rather
 than treating the cache as organically active. Temporary workspaces are removed
-afterward. A probe that times out, cannot reach its registry, or lacks cache
-evidence reports `ProbeCommandStatus` separately from
+afterward; cleanup failures produce a warning. A probe that times out, cannot
+reach its registry, or lacks cache evidence reports `ProbeCommandStatus` separately from
 `ProbeCacheEvidenceStatus`; `ProbeStatus` is `CacheUnverified` when the command
 succeeds but a package-specific cache hit cannot be confirmed. Evidence is
 specific to each pinned probe, not the mere presence of unrelated files. The
