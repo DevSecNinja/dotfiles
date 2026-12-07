@@ -216,6 +216,66 @@ function Get-WingetSoakedVersion {
     return @($entries | Where-Object { $_ -and $_.type -eq 'dir' } | ForEach-Object { [string]$_.name })
 }
 
+function Get-WingetVersionPublishedDate {
+    <#
+    .SYNOPSIS
+        Private helper: when a package version's manifest landed in winget-pkgs.
+    .DESCRIPTION
+        Returns the UTC date of the oldest master commit touching the version
+        folder, or $null when it cannot be determined. Display only, so callers
+        must not base the soak decision on it.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$PackageId,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Version
+    )
+
+    $path = "$(Get-WingetManifestPath -PackageId $PackageId)/$Version"
+    $commits = @(Invoke-WingetPkgsApi -Endpoint "repos/microsoft/winget-pkgs/commits?sha=master&path=$path&per_page=100" | Where-Object { $_ })
+    # A full page may be truncated, so its last commit is not provably the oldest.
+    if ($commits.Count -eq 0 -or $commits.Count -ge 100) {
+        return $null
+    }
+
+    $date = $commits[-1].commit.committer.date
+    if ($date -is [datetime]) {
+        return $date.ToUniversalTime()
+    }
+    $parsed = [datetimeoffset]::MinValue
+    if ([datetimeoffset]::TryParse([string]$date, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsed)) {
+        return $parsed.UtcDateTime
+    }
+    return $null
+}
+
+function Format-WingetAge {
+    # Private helper: '3 days old', '5 hours old' or 'under an hour old'.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [datetime]$Published,
+
+        [Parameter(Mandatory = $true)]
+        [datetime]$Now
+    )
+
+    $age = $Now.ToUniversalTime() - $Published.ToUniversalTime()
+    if ($age.TotalDays -ge 1) {
+        $days = [int][math]::Floor($age.TotalDays)
+        return $(if ($days -eq 1) { '1 day old' } else { "$days days old" })
+    }
+    if ($age.TotalHours -ge 1) {
+        $hours = [int][math]::Floor($age.TotalHours)
+        return $(if ($hours -eq 1) { '1 hour old' } else { "$hours hours old" })
+    }
+    return 'under an hour old'
+}
+
 function Select-WingetSoakTarget {
     <#
     .SYNOPSIS
@@ -301,7 +361,17 @@ function Get-WingetSoakPlan {
                 $soaked = @(Get-WingetSoakedVersion -PackageId $package.Id -Ref $ref)
                 $item.Target = Select-WingetSoakTarget -Package $package -SoakedVersions $soaked
                 if (-not $item.Target) {
-                    $item.Reason = "no update is $SoakDays+ days old yet (newest: $newest)"
+                    $newestNote = "newest: $newest"
+                    try {
+                        $published = Get-WingetVersionPublishedDate -PackageId $package.Id -Version $newest
+                        if ($published) {
+                            $newestNote += ", $(Format-WingetAge -Published $published -Now (Get-Date))"
+                        }
+                    }
+                    catch {
+                        Write-Verbose "Could not determine the age of $($package.Id) $($newest): $($_.Exception.Message)"
+                    }
+                    $item.Reason = "no update is $SoakDays+ days old yet ($newestNote)"
                 }
             }
             catch {
