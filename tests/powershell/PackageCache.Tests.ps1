@@ -113,6 +113,60 @@ Describe 'Dev Drive package caches' -Tag Unit {
             $result[0].DriveActivityStatus | Should -Be 'Inactive'
         }
 
+        It 'establishes a new baseline when the configured cache path changes' {
+            $cache = $script:Definitions[0]
+            [void][IO.Directory]::CreateDirectory($cache.TargetPath)
+            $file = Join-Path $cache.TargetPath 'existing-package.nupkg'
+            Set-Content -LiteralPath $file -Value 'cached'
+            [IO.File]::SetLastWriteTimeUtc($file, [datetime]::UtcNow.AddDays(-45))
+            $state = @{
+                Caches = @{
+                    'NuGet:D' = [pscustomobject]@{
+                        Path = 'E:\packages\old-nuget'
+                        Files = @{}
+                        CompleteBaseline = $true
+                        FirstObservedUtc = [datetime]::UtcNow.AddDays(-60).ToString('o')
+                        LastActivityUtc = [datetime]::UtcNow.ToString('o')
+                        NoActivitySinceUtc = $null
+                    }
+                }
+            }
+
+            $result = Get-PackageCacheObservation -Key 'NuGet:D' -Path $cache.TargetPath `
+                -State $state -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
+                -BudgetMilliseconds 1000 -EntryLimit 10 -NowUtc ([datetime]::UtcNow) -InactiveDays 30
+
+            $result.Growth | Should -Be 'FirstObservation'
+            $result.HasBaseline | Should -BeFalse
+            $result.ChangedCount | Should -BeNullOrEmpty
+            $state.Caches['NuGet:D'].Path | Should -Be $cache.TargetPath
+            $result.Inactive | Should -BeTrue
+        }
+
+        It 'counts a confirmed file change as recent activity even when its timestamp is old' {
+            $cache = $script:Definitions[0]
+            [void][IO.Directory]::CreateDirectory($cache.TargetPath)
+            $file = Join-Path $cache.TargetPath 'stale-timestamp.nupkg'
+            Set-Content -LiteralPath $file -Value 'old'
+            [IO.File]::SetLastWriteTimeUtc($file, [datetime]::UtcNow.AddDays(-45))
+            $state = @{ Caches = @{} }
+            $initial = [datetime]::UtcNow.AddMinutes(-1)
+            Get-PackageCacheObservation -Key 'NuGet:D' -Path $cache.TargetPath `
+                -State $state -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
+                -BudgetMilliseconds 1000 -EntryLimit 10 -NowUtc $initial -InactiveDays 30 | Out-Null
+
+            Set-Content -LiteralPath $file -Value 'a confirmed content change'
+            [IO.File]::SetLastWriteTimeUtc($file, [datetime]::UtcNow.AddDays(-45))
+            $observedAt = [datetime]::UtcNow
+            $result = Get-PackageCacheObservation -Key 'NuGet:D' -Path $cache.TargetPath `
+                -State $state -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
+                -BudgetMilliseconds 1000 -EntryLimit 10 -NowUtc $observedAt -InactiveDays 30
+
+            $result.ChangedCount | Should -Be 1
+            $result.Inactive | Should -BeFalse
+            $result.LastActivityUtc | Should -Be $observedAt.ToString('o')
+        }
+
         It 'throttles apply checks and supports disabling them with a zero interval' {
             Test-DevDrivePackageCache -Quick -ApplyCheck -IntervalHours 24 | Out-Null
 
@@ -121,6 +175,17 @@ Describe 'Dev Drive package caches' -Tag Unit {
 
             $throttled[0].RunStatus | Should -Be 'Throttled'
             $disabled[0].RunStatus | Should -Be 'Disabled'
+        }
+
+        It 'returns completed diagnostics when the state file cannot be saved' {
+            Mock Write-PackageCacheState { throw 'state directory is read-only' }
+
+            $result = @(Test-DevDrivePackageCache -Quick -WarningAction SilentlyContinue)
+
+            $result.Count | Should -Be 4
+            $result[0].StateSaveStatus | Should -Be 'Failed'
+            $result[0].StateSaveError | Should -Match 'state directory is read-only'
+            $result[0].Messages -join ' ' | Should -Match 'state was not saved'
         }
 
         It 'reports observed recent writes without inferring inactivity from incomplete scans' {
@@ -169,31 +234,127 @@ Describe 'Dev Drive package caches' -Tag Unit {
             $next.ChangedCount | Should -Be 0
         }
 
+        It 'uses newly discovered timestamps when a partial scan becomes complete' {
+            $cache = $script:Definitions[0]
+            $now = [datetime]::UtcNow
+            $oldFile = [pscustomobject]@{ Length = 1; LastWriteUtc = $now.AddDays(-45).ToString('o') }
+            $recentFile = [pscustomobject]@{ Length = 1; LastWriteUtc = $now.AddHours(-1).ToString('o') }
+            $script:SnapshotQueue = [Collections.Queue]::new()
+            $script:SnapshotQueue.Enqueue([pscustomobject]@{
+                    Exists = $true; Complete = $false; Files = @{ old = $oldFile }; Errors = @(); EntryCount = 1
+                })
+            $script:SnapshotQueue.Enqueue([pscustomobject]@{
+                    Exists = $true; Complete = $true; Files = @{ old = $oldFile; recent = $recentFile }
+                    Errors = @(); EntryCount = 2
+                })
+            Mock Get-PackageCacheSnapshot { $script:SnapshotQueue.Dequeue() }
+            $state = @{ Caches = @{} }
+
+            Get-PackageCacheObservation -Key 'NuGet:D' -Path $cache.TargetPath `
+                -State $state -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
+                -BudgetMilliseconds 1000 -EntryLimit 10 -NowUtc $now -InactiveDays 30 | Out-Null
+            $complete = Get-PackageCacheObservation -Key 'NuGet:D' -Path $cache.TargetPath `
+                -State $state -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
+                -BudgetMilliseconds 1000 -EntryLimit 10 -NowUtc $now -InactiveDays 30
+
+            $complete.Growth | Should -Be 'BaselineEstablished'
+            $complete.ChangedCount | Should -BeNullOrEmpty
+            $complete.Inactive | Should -BeFalse
+            $complete.LastActivityUtc | Should -Be $recentFile.LastWriteUtc
+        }
+
+        It 'reports only overlapping file changes when a partial baseline becomes complete' {
+            $cache = $script:Definitions[0]
+            $now = [datetime]::UtcNow
+            $oldFile = [pscustomobject]@{ Length = 1; LastWriteUtc = $now.AddDays(-45).ToString('o') }
+            $changedFile = [pscustomobject]@{ Length = 2; LastWriteUtc = $oldFile.LastWriteUtc }
+            $unseenFile = [pscustomobject]@{ Length = 1; LastWriteUtc = $oldFile.LastWriteUtc }
+            $script:SnapshotQueue = [Collections.Queue]::new()
+            $script:SnapshotQueue.Enqueue([pscustomobject]@{
+                    Exists = $true; Complete = $false; Files = @{ observed = $oldFile }; Errors = @(); EntryCount = 1
+                })
+            $script:SnapshotQueue.Enqueue([pscustomobject]@{
+                    Exists = $true; Complete = $true; Files = @{ observed = $changedFile; unseen = $unseenFile }
+                    Errors = @(); EntryCount = 2
+                })
+            Mock Get-PackageCacheSnapshot { $script:SnapshotQueue.Dequeue() }
+            $state = @{ Caches = @{} }
+
+            Get-PackageCacheObservation -Key 'NuGet:C' -Path $cache.DefaultPath `
+                -State $state -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
+                -BudgetMilliseconds 1000 -EntryLimit 10 -NowUtc $now -InactiveDays 30 | Out-Null
+            $complete = Get-PackageCacheObservation -Key 'NuGet:C' -Path $cache.DefaultPath `
+                -State $state -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
+                -BudgetMilliseconds 1000 -EntryLimit 10 -NowUtc $now -InactiveDays 30
+
+            $complete.Growth | Should -Be 'BaselineEstablished'
+            $complete.ChangedCount | Should -BeNullOrEmpty
+            $complete.ObservedChangedCount | Should -Be 1
+            $complete.ChangedPaths | Should -Contain 'observed'
+            $complete.LastActivityUtc | Should -Be $now.ToString('o')
+        }
+
         It 'does not attribute probe changes when the before-scan was incomplete' {
             $cache = $script:Definitions[0]
             [void][IO.Directory]::CreateDirectory($cache.TargetPath)
             Set-Content -LiteralPath (Join-Path $cache.TargetPath 'package.nupkg') -Value 'cached'
-            $state = @{
-                Caches = @{
-                    'NuGet:D' = [pscustomobject]@{ Files = @{}; PartialFiles = @{}; CompleteBaseline = $false }
-                }
-            }
+            $beforeIncomplete = [pscustomobject]@{ Complete = $false; Files = @{} }
 
-            $result = Get-PackageCacheSnapshotAfterProbe -Key 'NuGet:D' -Path $cache.TargetPath `
-                -State $state -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
+            $result = Get-PackageCacheSnapshotAfterProbe -Path $cache.TargetPath `
+                -BeforeSnapshot $beforeIncomplete -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
                 -BudgetMilliseconds 1000 -EntryLimit 10
 
             $result.Complete | Should -BeTrue
             $result.Comparable | Should -BeFalse
             $result.ChangedCount | Should -BeNullOrEmpty
 
-            $state.Caches['NuGet:D'].PartialFiles = $null
-            $state.Caches['NuGet:D'].CompleteBaseline = $true
-            $result = Get-PackageCacheSnapshotAfterProbe -Key 'NuGet:D' -Path $cache.TargetPath `
-                -State $state -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
+            $beforeComplete = [pscustomobject]@{ Complete = $true; Files = @{} }
+            $result = Get-PackageCacheSnapshotAfterProbe -Path $cache.TargetPath `
+                -BeforeSnapshot $beforeComplete -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
                 -BudgetMilliseconds 1000 -EntryLimit 10
             $result.Comparable | Should -BeTrue
             $result.ChangedCount | Should -Be 1
+        }
+
+        It 'keeps activity uncertain after an incomplete probe until a safe baseline is restored' {
+            $cache = $script:Definitions[0]
+            foreach ($side in @('D', 'C')) {
+                $path = if ($side -eq 'D') { $cache.TargetPath } else { $cache.DefaultPath }
+                [void][IO.Directory]::CreateDirectory($path)
+                $file = Join-Path $path "probe-$side.nupkg"
+                Set-Content -LiteralPath $file -Value 'old'
+                [IO.File]::SetLastWriteTimeUtc($file, [datetime]::UtcNow.AddDays(-45))
+                $state = @{ Caches = @{} }
+                $key = "NuGet:$side"
+                $before = Get-PackageCacheObservation -Key $key -Path $path `
+                    -State $state -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
+                    -BudgetMilliseconds 1000 -EntryLimit 10 -NowUtc ([datetime]::UtcNow) -InactiveDays 30
+                Update-PackageCacheProbeState -Entry $state.Caches[$key] `
+                    -Snapshot ([pscustomobject]@{ Comparable = $false })
+                Set-Content -LiteralPath $file -Value 'possible-probe-write'
+
+                $rebaseline = Get-PackageCacheObservation -Key $key -Path $path `
+                    -State $state -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
+                    -BudgetMilliseconds 1000 -EntryLimit 10 -NowUtc ([datetime]::UtcNow) -InactiveDays 30
+                $unchanged = Get-PackageCacheObservation -Key $key -Path $path `
+                    -State $state -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
+                    -BudgetMilliseconds 1000 -EntryLimit 10 -NowUtc ([datetime]::UtcNow) -InactiveDays 30
+
+                $rebaseline.Growth | Should -Be 'BaselineEstablished'
+                $rebaseline.ChangedCount | Should -BeNullOrEmpty
+                $rebaseline.ActivityUnknown | Should -BeTrue
+                $rebaseline.Inactive | Should -BeNullOrEmpty
+                $unchanged.ActivityUnknown | Should -BeTrue
+                $unchanged.LastActivityUtc | Should -Be $before.LastActivityUtc
+                $unchanged.ChangedCount | Should -Be 0
+
+                Set-Content -LiteralPath (Join-Path $path 'organic-write.nupkg') -Value 'organic'
+                $organic = Get-PackageCacheObservation -Key $key -Path $path `
+                    -State $state -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
+                    -BudgetMilliseconds 1000 -EntryLimit 10 -NowUtc ([datetime]::UtcNow) -InactiveDays 30
+                $organic.Growth | Should -Be 'ChangedSinceLastCheck'
+                $organic.Inactive | Should -BeFalse
+            }
         }
 
         It 'tracks probe writes separately from organic cache activity' {
@@ -207,16 +368,15 @@ Describe 'Dev Drive package caches' -Tag Unit {
             $before = Get-PackageCacheObservation -Key 'NuGet:D' -Path $cache.TargetPath `
                 -State $state -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
                 -BudgetMilliseconds 1000 -EntryLimit 10 -NowUtc $now -InactiveDays 30
+            $beforeProbe = Get-PackageCacheSnapshot -Path $cache.TargetPath `
+                -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) -BudgetMilliseconds 1000 -EntryLimit 10
 
             Set-Content -LiteralPath $file -Value 'probe-write'
             [IO.File]::SetLastWriteTimeUtc($file, [datetime]::UtcNow)
-            $after = Get-PackageCacheSnapshotAfterProbe -Key 'NuGet:D' -Path $cache.TargetPath `
-                -State $state -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
+            $after = Get-PackageCacheSnapshotAfterProbe -Path $cache.TargetPath -BeforeSnapshot $beforeProbe `
+                -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
                 -BudgetMilliseconds 1000 -EntryLimit 10
-            $state.Caches['NuGet:D'].ProbeLastActivityUtc = Get-PackageCacheProbeActivityUtc `
-                -Entry $state.Caches['NuGet:D'] -Snapshot $after
-            $state.Caches['NuGet:D'].Files = $after.Files
-            $state.Caches['NuGet:D'].PartialFiles = $null
+            Update-PackageCacheProbeState -Entry $state.Caches['NuGet:D'] -Snapshot $after
 
             $next = Get-PackageCacheObservation -Key 'NuGet:D' -Path $cache.TargetPath `
                 -State $state -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
@@ -226,6 +386,38 @@ Describe 'Dev Drive package caches' -Tag Unit {
             $next.Inactive | Should -BeTrue
             $next.LastActivityUtc | Should -Be $before.LastActivityUtc
             $state.Caches['NuGet:D'].ProbeLastActivityUtc | Should -Not -BeNullOrEmpty
+
+            Set-Content -LiteralPath (Join-Path $cache.TargetPath 'unrelated-organic-write.nupkg') -Value 'organic'
+            $afterOrganicWrite = Get-PackageCacheObservation -Key 'NuGet:D' -Path $cache.TargetPath `
+                -State $state -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
+                -BudgetMilliseconds 1000 -EntryLimit 10 -NowUtc ([datetime]::UtcNow) -InactiveDays 30
+
+            $afterOrganicWrite.Growth | Should -Be 'ChangedSinceLastCheck'
+            $afterOrganicWrite.LastActivityUtc | Should -Not -Be $before.LastActivityUtc
+        }
+
+        It 'retains a change made before the probe even when the probe changes the same file' {
+            $cache = $script:Definitions[0]
+            [void][IO.Directory]::CreateDirectory($cache.TargetPath)
+            $file = Join-Path $cache.TargetPath 'package.nupkg'
+            Set-Content -LiteralPath $file -Value 'old'
+            $state = @{ Caches = @{} }
+            Get-PackageCacheObservation -Key 'NuGet:D' -Path $cache.TargetPath `
+                -State $state -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
+                -BudgetMilliseconds 1000 -EntryLimit 10 -NowUtc ([datetime]::UtcNow) -InactiveDays 30 | Out-Null
+            Set-Content -LiteralPath $file -Value 'organic-before-probe'
+            $beforeProbe = Get-PackageCacheSnapshot -Path $cache.TargetPath `
+                -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) -BudgetMilliseconds 1000 -EntryLimit 10
+            Set-Content -LiteralPath $file -Value 'probe-change-after-organic'
+            $afterProbe = Get-PackageCacheSnapshotAfterProbe -Path $cache.TargetPath -BeforeSnapshot $beforeProbe `
+                -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) -BudgetMilliseconds 1000 -EntryLimit 10
+            Update-PackageCacheProbeState -Entry $state.Caches['NuGet:D'] -Snapshot $afterProbe
+
+            $next = Get-PackageCacheObservation -Key 'NuGet:D' -Path $cache.TargetPath `
+                -State $state -Stopwatch ([Diagnostics.Stopwatch]::StartNew()) `
+                -BudgetMilliseconds 1000 -EntryLimit 10 -NowUtc ([datetime]::UtcNow) -InactiveDays 30
+            $next.Growth | Should -Be 'ChangedSinceLastCheck'
+            $next.ChangedCount | Should -Be 1
         }
 
         It 'reports recent probe writes without marking an otherwise inactive cache active' {
@@ -250,7 +442,12 @@ Describe 'Dev Drive package caches' -Tag Unit {
                     Set-Content -LiteralPath $probeFile -Value 'probe-write'
                     [IO.File]::SetLastWriteTimeUtc($probeFile, [datetime]::UtcNow)
                 }
-                [pscustomobject]@{ Status = 'Passed'; Detail = '' }
+                [pscustomobject]@{
+                    Status = 'Passed'
+                    CommandStatus = 'Passed'
+                    CacheEvidenceStatus = 'Verified'
+                    Detail = ''
+                }
             }
 
             $result = @(Test-DevDrivePackageCache)
@@ -260,6 +457,78 @@ Describe 'Dev Drive package caches' -Tag Unit {
                 Should -BeLessThan ([datetime]::UtcNow.AddDays(-30))
             $result[0].DriveProbeLastActivityUtc | Should -Not -BeNullOrEmpty
             $result[0].ProbeDCacheWrites | Should -Be 1
+        }
+
+        It 'does not recommend cleanup when a probe snapshot is incomplete' {
+            $cache = $script:Definitions[0]
+            [void][IO.Directory]::CreateDirectory($cache.TargetPath)
+            $file = Join-Path $cache.TargetPath 'stale-package.nupkg'
+            Set-Content -LiteralPath $file -Value 'cached'
+            [IO.File]::SetLastWriteTimeUtc($file, [datetime]::UtcNow.AddDays(-45))
+            Mock Get-PackageCacheManagerExecutable { [pscustomobject]@{ Source = 'mock-manager.exe' } }
+            Mock Get-PackageCacheEffectivePath {
+                $variable = switch ($Manager) {
+                    'NuGet' { 'NUGET_PACKAGES' }
+                    'uv' { 'UV_CACHE_DIR' }
+                    'npm' { 'npm_config_cache' }
+                    'pip' { 'PIP_CACHE_DIR' }
+                }
+                [pscustomobject]@{ Path = $script:ExpectedPaths[$variable]; Status = 'Queried'; Detail = $null }
+            }
+            Mock Invoke-PackageCacheFunctionalProbe {
+                [pscustomobject]@{ Status = 'Passed'; CommandStatus = 'Passed'; CacheEvidenceStatus = 'Verified' }
+            }
+            Mock Get-PackageCacheSnapshotAfterProbe {
+                [pscustomobject]@{
+                    Complete = $false; Comparable = $false; ChangedCount = $null
+                    ChangedPaths = @(); AllChangedPaths = @(); ChangedAtUtc = $null; Files = @{}
+                }
+            }
+
+            $result = @(Test-DevDrivePackageCache)
+            $next = @(Test-DevDrivePackageCache -Quick)
+
+            $result[0].DriveActivityStatus | Should -Be 'UnknownProbeWindow'
+            $result[0].Messages -join ' ' | Should -Not -Match 'review for cleanup'
+            $next[0].DriveActivityStatus | Should -Be 'UnknownProbeWindow'
+        }
+
+        It 'does not attribute another manager probe write to the next manager' {
+            $npmCache = $script:Definitions[2]
+            [void][IO.Directory]::CreateDirectory($npmCache.DefaultPath)
+            $oldFile = Join-Path $npmCache.DefaultPath 'old-npm-entry'
+            Set-Content -LiteralPath $oldFile -Value 'old'
+            [IO.File]::SetLastWriteTimeUtc($oldFile, [datetime]::UtcNow.AddDays(-45))
+            $script:OldNpmFileForProbeTest = $oldFile
+            Test-DevDrivePackageCache -Quick | Out-Null
+            Mock Get-PackageCacheManagerExecutable { [pscustomobject]@{ Source = 'mock-manager.exe' } }
+            Mock Get-PackageCacheEffectivePath {
+                $variable = switch ($Manager) {
+                    'NuGet' { 'NUGET_PACKAGES' }
+                    'uv' { 'UV_CACHE_DIR' }
+                    'npm' { 'npm_config_cache' }
+                    'pip' { 'PIP_CACHE_DIR' }
+                }
+                [pscustomobject]@{ Path = $script:ExpectedPaths[$variable]; Status = 'Queried'; Detail = $null }
+            }
+            Mock Invoke-PackageCacheFunctionalProbe {
+                if ($Manager -eq 'NuGet') {
+                    Set-Content -LiteralPath $script:OldNpmFileForProbeTest -Value 'changed during the NuGet probe'
+                    [IO.File]::SetLastWriteTimeUtc($script:OldNpmFileForProbeTest, [datetime]::UtcNow)
+                }
+                [pscustomobject]@{
+                    Status = 'Passed'
+                    CommandStatus = 'Passed'
+                    CacheEvidenceStatus = 'Verified'
+                    Detail = ''
+                }
+            }
+
+            $result = @(Test-DevDrivePackageCache)
+            $nextQuickCheck = @(Test-DevDrivePackageCache -Quick)
+
+            $result[2].ProbeOldCacheWrites | Should -Be 0
+            $nextQuickCheck[2].OldCacheStatus | Should -Be 'ChangedSinceLastCheck'
         }
 
         It 'runs full probes only when effective manager paths match the Dev Drive' {
@@ -275,7 +544,12 @@ Describe 'Dev Drive package caches' -Tag Unit {
                 [pscustomobject]@{ Path = $path; Status = 'Queried'; Detail = $null }
             }
             Mock Invoke-PackageCacheFunctionalProbe {
-                [pscustomobject]@{ Status = 'Passed'; Detail = '' }
+                [pscustomobject]@{
+                    Status = 'Passed'
+                    CommandStatus = 'Passed'
+                    CacheEvidenceStatus = 'Verified'
+                    Detail = ''
+                }
             }
 
             $result = @(Test-DevDrivePackageCache)
@@ -283,6 +557,101 @@ Describe 'Dev Drive package caches' -Tag Unit {
             $result[0].EffectiveConfigStatus | Should -Be 'Mismatch'
             $result[0].ProbeStatus | Should -Be 'NotRunMismatch'
             Should -Invoke Invoke-PackageCacheFunctionalProbe -Times 3 -Exactly
+        }
+
+        It 'detects an evaluated NuGet restore override relative to the project' {
+            $projectDirectory = Join-Path $script:TestDriveRoot 'project'
+            [void][IO.Directory]::CreateDirectory($projectDirectory)
+            $project = New-PackageCacheNuGetProbeProject -Directory $projectDirectory
+            Mock Invoke-PackageCacheProcess {
+                $output = if ($Arguments[0] -eq 'nuget') {
+                    "global-packages: $($script:ExpectedPaths['NUGET_PACKAGES'])"
+                }
+                else { 'relative-cache' }
+                [pscustomobject]@{ ExitCode = 0; TimedOut = $false; Output = $output; Error = '' }
+            }
+
+            $result = Get-PackageCacheEffectivePath -Manager NuGet -Executable 'dotnet.exe' `
+                -WorkingDirectory $script:TestDriveRoot -NuGetProjectPath $project
+
+            $result.Status | Should -Be 'Queried'
+            $result.Path | Should -Be ([IO.Path]::GetFullPath((Join-Path $projectDirectory 'relative-cache')))
+        }
+
+        It 'detects an inherited NuGet restore override using the installed SDK' {
+            $dotnet = Get-Command dotnet -CommandType Application -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+            if (-not $dotnet) {
+                Set-ItResult -Skipped -Because 'The .NET SDK is not installed.'
+                return
+            }
+            @'
+<Project>
+  <PropertyGroup>
+    <RestorePackagesPath>$(MSBuildThisFileDirectory)different-cache</RestorePackagesPath>
+  </PropertyGroup>
+</Project>
+'@ | Set-Content -LiteralPath (Join-Path $script:TestDriveRoot 'Directory.Build.props') -Encoding UTF8
+            $expected = Join-Path $script:TestDriveRoot 'different-cache'
+
+            $result = Get-PackageCacheEffectivePath -Manager NuGet -Executable $dotnet.Source `
+                -WorkingDirectory $script:TestDriveRoot
+            $probe = Invoke-PackageCacheFunctionalProbe -Manager NuGet -Executable $dotnet.Source `
+                -TargetPath $script:ExpectedPaths['NUGET_PACKAGES'] -WorkingDirectory $script:TestDriveRoot
+
+            $result.Status | Should -Be 'Queried'
+            $result.Path | Should -Be $expected
+            $probe.Status | Should -Be 'NotRunMismatch'
+            [IO.Directory]::Exists($expected) | Should -BeFalse
+        }
+
+        It 'does not run a NuGet restore when project settings redirect it away from the target' {
+            $cache = $script:Definitions[0]
+            $script:UnexpectedRestorePath = Join-Path $script:TestDriveRoot 'wrong-cache'
+            Mock Invoke-PackageCacheProcess {
+                $output = if ($Arguments[0] -eq 'nuget') {
+                    "global-packages: $($script:ExpectedPaths['NUGET_PACKAGES'])"
+                }
+                elseif ($Arguments[0] -eq 'msbuild') { $script:UnexpectedRestorePath }
+                else { throw 'Restore must not run with a mismatched cache path.' }
+                [pscustomobject]@{ ExitCode = 0; TimedOut = $false; Output = $output; Error = '' }
+            }
+
+            $result = Invoke-PackageCacheFunctionalProbe -Manager NuGet -Executable 'dotnet.exe' `
+                -TargetPath $cache.TargetPath -WorkingDirectory $script:TestDriveRoot
+
+            $result.Status | Should -Be 'NotRunMismatch'
+            $result.EffectiveConfigStatus | Should -Be 'Mismatch'
+            $result.EffectivePath | Should -Be $script:UnexpectedRestorePath
+            Should -Invoke Invoke-PackageCacheProcess -Times 0 -Exactly -ParameterFilter { $Arguments[0] -eq 'restore' }
+        }
+
+        It 'restores without forcing the cache path and opts out of central package versions' {
+            $cache = $script:Definitions[0]
+            $packageDirectory = Join-Path $cache.TargetPath 'newtonsoft.json\13.0.3'
+            [void][IO.Directory]::CreateDirectory($packageDirectory)
+            Set-Content -LiteralPath (Join-Path $packageDirectory 'newtonsoft.json.13.0.3.nupkg') -Value 'cached'
+            $script:RestoreArguments = @()
+            $script:RestoreProject = ''
+            Mock Invoke-PackageCacheProcess {
+                if ($Arguments[0] -eq 'nuget') {
+                    $output = "global-packages: $($script:ExpectedPaths['NUGET_PACKAGES'])"
+                }
+                elseif ($Arguments[0] -eq 'msbuild') { $output = '' }
+                else {
+                    $script:RestoreArguments = @($Arguments)
+                    $script:RestoreProject = Get-Content -LiteralPath $Arguments[1] -Raw
+                    $output = 'restored'
+                }
+                [pscustomobject]@{ ExitCode = 0; TimedOut = $false; Output = $output; Error = '' }
+            }
+
+            $result = Invoke-PackageCacheFunctionalProbe -Manager NuGet -Executable 'dotnet.exe' `
+                -TargetPath $cache.TargetPath -WorkingDirectory $script:TestDriveRoot
+
+            $result.Status | Should -Be 'Passed'
+            $script:RestoreArguments | Should -Not -Contain '--packages'
+            $script:RestoreProject | Should -Match '<ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>'
         }
 
         It 'reports an unavailable manager instead of treating it as healthy' {
@@ -300,10 +669,24 @@ Describe 'Dev Drive package caches' -Tag Unit {
             Set-Content -LiteralPath (Join-Path $cache.TargetPath 'package.nupkg') -Value 'cached'
 
             Mock Invoke-PackageCacheProcess {
-                [pscustomobject]@{ ExitCode = 0; TimedOut = $false; Output = '7.0.0'; Error = '' }
+                $output = if ($Arguments -contains 'ls') {
+                    'make-fetch-happen:request-cache:https://registry.npmjs.org/is-number'
+                }
+                else { '7.0.0' }
+                [pscustomobject]@{ ExitCode = 0; TimedOut = $false; Output = $output; Error = '' }
             }
             $passed = Invoke-PackageCacheFunctionalProbe -Manager npm -Executable 'npm' -TargetPath $cache.TargetPath
             $passed.Status | Should -Be 'Passed'
+            $passed.CommandStatus | Should -Be 'Passed'
+            $passed.CacheEvidenceStatus | Should -Be 'Verified'
+
+            Mock Invoke-PackageCacheProcess {
+                [pscustomobject]@{ ExitCode = 0; TimedOut = $false; Output = 'unrelated-cache-entry'; Error = '' }
+            }
+            $unverified = Invoke-PackageCacheFunctionalProbe -Manager npm -Executable 'npm' -TargetPath $cache.TargetPath
+            $unverified.Status | Should -Be 'CacheUnverified'
+            $unverified.CommandStatus | Should -Be 'Passed'
+            $unverified.CacheEvidenceStatus | Should -Be 'Unverified'
 
             Mock Invoke-PackageCacheProcess {
                 [pscustomobject]@{ ExitCode = 1; TimedOut = $false; Output = ''; Error = 'offline' }
@@ -318,6 +701,22 @@ Describe 'Dev Drive package caches' -Tag Unit {
             $timedOut.Status | Should -Be 'TimedOut'
         }
 
+        It 'verifies npm cache evidence from a custom registry' {
+            Mock Invoke-PackageCacheProcess {
+                [pscustomobject]@{
+                    ExitCode = 0
+                    TimedOut = $false
+                    Output = 'make-fetch-happen:request-cache:https://example.invalid/is-number'
+                    Error = ''
+                }
+            }
+
+            $evidence = Get-PackageCacheProbeEvidence -Manager npm -Executable 'npm' `
+                -TargetPath $script:Definitions[0].TargetPath -WorkingDirectory $script:TestDriveRoot
+
+            $evidence.Exists | Should -BeTrue
+        }
+
         It 'runs the functional probe from the caller directory and removes its workspace' {
             $cache = $script:Definitions[0]
             [void][IO.Directory]::CreateDirectory($cache.TargetPath)
@@ -327,7 +726,11 @@ Describe 'Dev Drive package caches' -Tag Unit {
                 $script:ProbeWorkingDirectory = $WorkingDirectory
                 @(Get-ChildItem -LiteralPath $script:TestDriveRoot -Directory -Filter 'dotfiles-cache-check-*').Count |
                     Should -Be 1
-                [pscustomobject]@{ ExitCode = 0; TimedOut = $false; Output = '7.0.0'; Error = '' }
+                $output = if ($Arguments -contains 'ls') {
+                    'make-fetch-happen:request-cache:https://registry.npmjs.org/is-number'
+                }
+                else { '7.0.0' }
+                [pscustomobject]@{ ExitCode = 0; TimedOut = $false; Output = $output; Error = '' }
             }
 
             $result = Invoke-PackageCacheFunctionalProbe -Manager npm -Executable 'npm' `

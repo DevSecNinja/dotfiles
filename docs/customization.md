@@ -307,7 +307,10 @@ and reports old-cache files that changed between complete scans. Its state is
 stored in `%LOCALAPPDATA%\dotfiles\package-cache-health.json`, outside the
 managed dotfiles. A complete scan establishes the comparison baseline; an
 incomplete first scan is not treated as one, so the next complete scan only
-establishes it and cannot report the already-present files as new growth.
+establishes it and cannot report previously unseen files as new growth. Changes
+to files observed in both scans can still be reported.
+Changing the selected cache path also establishes a fresh baseline rather than
+reusing activity from the previous drive.
 Partial scans report recent writes they observed, but report activity as unknown
 when they find no recent writes; they never infer inactivity from an incomplete
 snapshot.
@@ -331,27 +334,43 @@ Full probes contact the package managers' configured registries, restore one
 pinned NuGet package, fetch one npm version record, and download one pinned
 Python wheel with pip and uv. They run from the caller's current directory, with
 temporary project/output files in a child workspace there, so project-local
-manager configuration remains in scope. They do not install packages into the
-project or run downloaded package code. Probe downloads may populate the normal
+manager configuration remains in scope. For NuGet, the check evaluates inherited
+`RestorePackagesPath` settings and does not override the restore destination.
+Project-specific properties and command-line overrides outside the probe can
+still differ; inspect the old-cache observations for those builds. The probes
+do not install packages into the project or run downloaded package code.
+Probe downloads may populate the normal
 caches; their latest observed activity is reported separately as
 `DriveProbeLastActivityUtc` and `OldCacheProbeLastActivityUtc`, without resetting
 ordinary cache inactivity. When a recent probe write is the only observed
 activity, `DriveActivityStatus` reports `InactiveProbeWritesObserved` rather
 than treating the cache as organically active. Temporary workspaces are removed
 afterward. A probe that times out, cannot reach its registry, or lacks cache
-evidence is reported as unverified/failed.
+evidence reports `ProbeCommandStatus` separately from
+`ProbeCacheEvidenceStatus`; `ProbeStatus` is `CacheUnverified` when the command
+succeeds but a package-specific cache hit cannot be confirmed. Evidence is
+specific to each pinned probe, not the mere presence of unrelated files. The
+before and after snapshots are taken around each manager's own probe.
 
 Activity is based on cache-file write timestamps and changes observed between
-complete scans; Windows last-access timestamps are not reliable enough to use.
-Read-only use cannot be inferred. Caches with no observed writes for 30 days
-are marked as cleanup candidates, never removed automatically. Recent timestamps
-in the old C: directories are reported separately from changes since the last
-scan, because retained files can predate the check.
+complete scans; a confirmed metadata change counts as activity at observation
+time even when the file retains an old write timestamp. Windows last-access
+timestamps are not reliable enough to use. Read-only use cannot be inferred.
+Caches with no observed writes for 30 days are marked as cleanup candidates,
+never removed automatically. Recent timestamps in the old C: directories are
+reported separately from changes since the last scan, because retained files
+can predate the check.
 Probe-window file changes are reported only when both bounded snapshots are
 complete. Otherwise their location is unknown; complete before/after changes
 may include writes from other processes running concurrently with the probe.
+After an incomplete probe snapshot, the next complete scan establishes a new
+baseline without classifying those writes as organic. Activity remains unknown
+until the uncertain window ages out or a later organic change is observed.
 Timed-out commands are stopped with their child process tree; a failure to
 confirm termination is reported as an error rather than a normal timeout result.
+If the state file cannot be saved, completed diagnostics are still returned with
+`StateSaveStatus = 'Failed'` and an explicit error; the check does not imply the
+baseline or throttle timestamp was persisted.
 
 Set the user environment variable `DOTFILES_PACKAGE_CACHE_CHECK_INTERVAL_HOURS`
 to adjust the apply-time interval (default `24`). Set it to `0` to disable the
