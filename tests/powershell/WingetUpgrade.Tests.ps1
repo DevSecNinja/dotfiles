@@ -336,9 +336,9 @@ Describe "Winget Soak" -Tag "Unit" {
             ($script:hostOutput -join "`n") | Should -Match "Next: run 'czu' to update and apply your dotfiles"
         }
 
-        It "shows how old the newest skipped version is (<Expected>)" -TestCases @(
-            @{ Hours = 75; Expected = '3 days old' }
-            @{ Hours = 5; Expected = '5 hours old' }
+        It "shows the age and eligibility of a single skipped version (<Expected>)" -TestCases @(
+            @{ Hours = 75; Expected = '3 days old, eligible 2026-11-24 09:00 UTC' }
+            @{ Hours = 5; Expected = '5 hours old, eligible 2026-11-27 07:00 UTC' }
         ) {
             $script:publishedAt = $script:FixedNow.AddHours(-$Hours).ToString('yyyy-MM-ddTHH:mm:ssZ')
             Mock Invoke-WingetPkgsApi {
@@ -357,9 +357,52 @@ Describe "Winget Soak" -Tag "Unit" {
 
             Invoke-WingetUpgrade -Force -CountdownSeconds 0 -WhatIf
 
-            ($script:hostOutput -join "`n") | Should -Match "Too\.Fresh\s+no update is 7\+ days old yet \(newest: 2\.1\.0, $Expected\)"
+            ($script:hostOutput -join "`n") | Should -Match "Too\.Fresh\s+no update is 7\+ days old yet \(2\.1\.0, $Expected\)"
             Should -Invoke Invoke-WingetPkgsApi -ModuleName DotfilesHelpers -Times 1 -Exactly -ParameterFilter { $Endpoint -like '*path=*' }
             Should -Invoke Invoke-WingetPkgsApi -ModuleName DotfilesHelpers -Times 1 -Exactly -ParameterFilter { $Endpoint -like '*path=manifests%2Ft%2FToo%2FFresh%2F2.1.0&*' }
+        }
+
+        It "counts every newer version and looks up only the oldest one" {
+            $script:testPackages[1] = New-TestWingetPackage -Id 'Too.Fresh' -Installed '2.0.0' -Available @('2.3.0', '2.2.0', '2.1.0', '2.0.0', '1.9.0')
+            Mock Invoke-WingetPkgsApi {
+                if ($Endpoint -like '*/commits?*path=*') {
+                    return [PSCustomObject]@{ commit = [PSCustomObject]@{ committer = [PSCustomObject]@{ date = '2026-11-14T18:30:00Z' } } }
+                }
+                if ($Endpoint -like '*/commits*') { return [PSCustomObject]@{ sha = 'cutoff-sha' } }
+                if ($Endpoint -like '*/o/Old/Enough*') {
+                    return @('1.0.0', '1.1.0') | ForEach-Object { [PSCustomObject]@{ name = $_; type = 'dir' } }
+                }
+                return [PSCustomObject]@{ name = '2.0.0'; type = 'dir' }
+            } -ModuleName DotfilesHelpers
+
+            Invoke-WingetUpgrade -Force -CountdownSeconds 0 -WhatIf
+
+            ($script:hostOutput -join "`n") | Should -Match 'Too\.Fresh\s+3 newer versions, none 7\+ days old yet \(oldest: 2\.1\.0, 5 days old, eligible 2026-11-21 18:30 UTC; newest: 2\.3\.0\)'
+            Should -Invoke Invoke-WingetPkgsApi -ModuleName DotfilesHelpers -Times 1 -Exactly -ParameterFilter { $Endpoint -like '*path=*' }
+            Should -Invoke Invoke-WingetPkgsApi -ModuleName DotfilesHelpers -Times 1 -Exactly -ParameterFilter { $Endpoint -like '*path=manifests%2Ft%2FToo%2FFresh%2F2.1.0&*' }
+        }
+
+        It "keeps the plain skip reason when the eligibility date is <Name>" -TestCases @(
+            @{ Name = 'unknown'; Date = $null }
+            @{ Name = 'already past'; Date = '2026-11-12T12:00:00Z' }
+        ) {
+            $script:testPackages[1] = New-TestWingetPackage -Id 'Too.Fresh' -Installed '2.0.0' -Available @('2.2.0', '2.1.0', '2.0.0')
+            $script:publishedAt = $Date
+            Mock Invoke-WingetPkgsApi {
+                if ($Endpoint -like '*/commits?*path=*') {
+                    if (-not $script:publishedAt) { return $null }
+                    return [PSCustomObject]@{ commit = [PSCustomObject]@{ committer = [PSCustomObject]@{ date = $script:publishedAt } } }
+                }
+                if ($Endpoint -like '*/commits*') { return [PSCustomObject]@{ sha = 'cutoff-sha' } }
+                if ($Endpoint -like '*/o/Old/Enough*') {
+                    return @('1.0.0', '1.1.0') | ForEach-Object { [PSCustomObject]@{ name = $_; type = 'dir' } }
+                }
+                return [PSCustomObject]@{ name = '2.0.0'; type = 'dir' }
+            } -ModuleName DotfilesHelpers
+
+            Invoke-WingetUpgrade -Force -CountdownSeconds 0 -WhatIf
+
+            ($script:hostOutput -join "`n") | Should -Match '(?m)Too\.Fresh\s+no update is 7\+ days old yet \(newest: 2\.2\.0\)$'
         }
 
         It "looks up ages only after every soak check so it cannot starve them" {

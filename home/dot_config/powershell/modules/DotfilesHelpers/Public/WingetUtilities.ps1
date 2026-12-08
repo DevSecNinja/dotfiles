@@ -368,7 +368,9 @@ function Get-WingetSoakPlan {
                 $item.Target = Select-WingetSoakTarget -Package $package -SoakedVersions $soaked
                 if (-not $item.Target) {
                     $item.Reason = "no update is $SoakDays+ days old yet (newest: $newest)"
-                    $tooFresh.Add($item)
+                    # AvailableVersions is newest first, so the last newer one is the oldest.
+                    $newer = @(@($package.AvailableVersions) | Where-Object { "$($package.CompareToVersion($_))" -eq 'Lesser' })
+                    $tooFresh.Add([PSCustomObject]@{ Item = $item; Newer = $newer })
                 }
             }
             catch {
@@ -384,20 +386,31 @@ function Get-WingetSoakPlan {
         $plan.Add($item)
     }
 
-    # Display-only age lookups run after every soak decision is made, so they
-    # cannot spend API quota that a later package's soak check needs.
-    foreach ($item in $tooFresh) {
+    # Display-only date lookups run after every soak decision is made, so they
+    # cannot spend API quota that a later package's soak check needs. Only the
+    # oldest newer version is looked up: it is the first to become eligible.
+    $now = (Get-Date).ToUniversalTime()
+    foreach ($entry in $tooFresh) {
+        $item = $entry.Item
+        $count = $entry.Newer.Count
+        if ($count -eq 0) { continue }
+        $oldest = $entry.Newer[-1]
         try {
-            $published = Get-WingetVersionPublishedDate -PackageId $item.Id -Version $item.Newest
-            if ($published) {
-                $age = Format-WingetAge -Published $published -Now (Get-Date)
-                if ($age) {
-                    $item.Reason = "no update is $SoakDays+ days old yet (newest: $($item.Newest), $age)"
-                }
+            $published = Get-WingetVersionPublishedDate -PackageId $item.Id -Version $oldest
+            if (-not $published) { continue }
+            $age = Format-WingetAge -Published $published -Now $now
+            $eligible = $published.ToUniversalTime().AddDays($SoakDays)
+            if (-not $age -or $eligible -le $now) { continue }
+            $when = $eligible.ToString('yyyy-MM-dd HH:mm', [System.Globalization.CultureInfo]::InvariantCulture)
+            if ($count -eq 1) {
+                $item.Reason = "no update is $SoakDays+ days old yet ($oldest, $age, eligible $when UTC)"
+            }
+            else {
+                $item.Reason = "$count newer versions, none $SoakDays+ days old yet (oldest: $oldest, $age, eligible $when UTC; newest: $($item.Newest))"
             }
         }
         catch {
-            Write-Verbose "Could not determine the age of $($item.Id) $($item.Newest): $($_.Exception.Message)"
+            Write-Verbose "Could not determine when $($item.Id) $oldest was published: $($_.Exception.Message)"
         }
     }
 
