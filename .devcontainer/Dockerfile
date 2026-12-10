@@ -2,7 +2,8 @@
 # Built and pushed by .github/workflows/devcontainer-prebuild.yaml
 #
 # Build context must be the repo root (set via "context": ".." in devcontainer.json)
-# so that the home/ directory is available for COPY.
+# so that the home/ directory is available for COPY. The root .dockerignore
+# keeps .git out of that context.
 
 FROM mcr.microsoft.com/devcontainers/base:debian-12@sha256:23fa69fed758b7927c60061317d73baf7d66b9fca5c344e80bce3a940b229af0
 
