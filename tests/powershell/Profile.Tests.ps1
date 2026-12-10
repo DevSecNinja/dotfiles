@@ -285,7 +285,9 @@ Describe "DotfilesHelpers Module" {
         # NOT exported by the manifest. Add a function name here only if it is a
         # true internal helper (not meant to be called from a shell session).
         $script:PrivateHelpers = @(
+            'Get-DevDrivePackageCacheDefinition'
             'Get-PackageCacheEnvironmentValue'
+            'Invoke-PackageCacheHealthCheck'
             'Set-PackageCacheEnvironmentValue'
             'Assert-PackageCacheNoReparsePoint'
             'Remove-JsonComment'

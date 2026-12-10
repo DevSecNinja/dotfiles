@@ -300,6 +300,103 @@ package-manager hosts so they inherit the new user variables. Command-line
 options can still override them; for uv, pip and npm, configuration files
 cannot override these variables.
 
+Chezmoi runs a warning-only quick health check during Windows applies, at most
+once per day. It compares user and current-process environment values, records
+bounded snapshots of the four Dev Drive caches and their former C: locations,
+and reports old-cache files that changed since their previous observation. Its
+state is stored in `%LOCALAPPDATA%\dotfiles\package-cache-health.json`, with a
+companion `.lock` file, outside the managed dotfiles. A complete scan establishes
+the comparison baseline. An incomplete first scan is not treated as one, so the
+next complete scan only establishes it and cannot report previously unseen
+files as new growth. Changes to files observed in both scans can still be reported.
+Only one check runs at a time. An apply skips with a warning if another check
+is running; an on-demand check reports an error so it can be retried.
+If `LOCALAPPDATA` is missing, the check cannot take its state lock and fails
+without running; chezmoi warns and continues.
+Changing the selected cache path also establishes a fresh baseline rather than
+reusing activity from the previous drive.
+The check does not follow reparse points in cache roots, their ancestors, or
+scanned entries. A detected or uninspectable Dev Drive path is reported as
+unsafe, and its effective query and probe are skipped or invalidated. An
+incomplete scan cannot rule out links in entries it did not inspect.
+Partial scans report recent writes they observed, but report activity as unknown
+when they find no recent writes; they never infer inactivity from an incomplete
+snapshot. The check retains observed metadata up to the entry limit, or the size
+of previously retained history if larger. If that history must be reset,
+activity can remain unknown until the uncertain window ages out or a later
+organic change is observed.
+
+The full on-demand check queries each installed manager from the current
+directory, so project-local settings are included, and runs a bounded
+functional probe when its effective cache matches the Dev Drive target. Use
+`-Quick` to skip manager commands and registry probes while still refreshing
+the bounded activity baseline. Quick mode uses a two-second overall snapshot
+budget and a 2,000-entry cap per cache; the full check defaults to a 10-second
+snapshot budget and a 20,000-entry cap. Pass `-BudgetMilliseconds` or
+`-EntryLimit` to tune either mode. Full probes are separately bounded and can
+take longer while contacting package registries.
+
+```powershell
+Test-DevDrivePackageCache | Format-List
+Test-DevDrivePackageCache -Quick
+```
+
+Full probes contact the package managers' configured registries, restore one
+pinned NuGet package, fetch one npm version record, and download one pinned
+Python wheel with pip and uv. They run from the caller's current directory, with
+temporary project/output files in a child workspace there, so project-local
+manager configuration remains in scope. For NuGet, the check evaluates inherited
+`RestorePackagesPath` settings and does not override the restore destination.
+Project-specific properties and command-line overrides outside the probe can
+still differ; inspect the old-cache observations for those builds. The probes
+do not install packages into the project or run downloaded package code.
+Probe downloads may populate the normal
+caches; their latest observed activity is reported separately as
+`DriveProbeLastActivityUtc` and `OldCacheProbeLastActivityUtc`, without resetting
+ordinary cache inactivity. When a recent probe write is the only observed
+activity, `DriveActivityStatus` reports `InactiveProbeWritesObserved` rather
+than treating the cache as organically active. Temporary workspaces are removed
+afterward; cleanup failures produce a warning. A probe that times out, cannot
+reach its registry, or lacks cache evidence reports `ProbeCommandStatus` separately from
+`ProbeCacheEvidenceStatus`; `ProbeStatus` is `CacheUnverified` when the command
+succeeds but a package-specific cache hit cannot be confirmed. Evidence is
+specific to each pinned probe, not the mere presence of unrelated files. The
+before and after snapshots cover each manager's effective-path query and probe,
+including failed queries, so their writes are not counted as organic activity.
+An exception preserves earlier observations and marks the affected window unknown.
+For pip, a cached wheel is required; cached metadata alone is not sufficient.
+
+Activity is based on cache-file write timestamps and changes since each file was
+last observed; a confirmed metadata change counts as activity at observation time
+even when the file retains an old write timestamp. Windows last-access
+timestamps are not reliable enough to use. Read-only use cannot be inferred.
+Caches with no observed writes for 30 days are marked as cleanup candidates,
+never removed automatically. Recent timestamps in the old C: directories are
+reported separately from changes since the last scan, because retained files
+can predate the check.
+Probe-window file changes are reported only when both bounded snapshots are
+complete. Otherwise their location is unknown; complete before/after changes
+may include writes from other processes running concurrently with the probe.
+After an incomplete probe snapshot, the next complete scan establishes a new
+baseline without classifying those writes as organic. Activity remains unknown
+until the uncertain window ages out or a later organic change is observed.
+Timed-out commands are stopped with their child process tree; a failure to
+confirm termination is reported as an error rather than a normal timeout result.
+The same deadline also bounds output reads, including when a child keeps a
+stream open after its parent exits. If a probe errors, completed observations
+are saved and the failed probe window is marked unknown.
+If the state file cannot be saved, completed diagnostics are still returned with
+`StateSaveStatus = 'Failed'` and an explicit error; the check does not imply the
+baseline or throttle timestamp was persisted.
+
+Set the user environment variable `DOTFILES_PACKAGE_CACHE_CHECK_INTERVAL_HOURS`
+to adjust the apply-time interval (default `24`). Set it to `0` to disable the
+apply-time check; the on-demand command remains available. For example:
+
+```powershell
+[Environment]::SetEnvironmentVariable('DOTFILES_PACKAGE_CACHE_CHECK_INTERVAL_HOURS', '72', 'User')
+```
+
 To preserve cached downloads and reclaim space, close builds and package managers,
 then run `Set-DevDrivePackageCache -Migrate` in PowerShell. Each default cache
 requires typing `MOVE` before robocopy moves files and removes copied originals.
