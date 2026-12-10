@@ -67,6 +67,11 @@
 {{-   $sopsOpReference = .sopsOpReference -}}
 {{- end -}}
 {{- $sopsOpReference = $sopsOpReference | toString | trim -}}
+{{- /* 1Password's "Copy Secret Reference" may paste the value wrapped in      */ -}}
+{{- /* double quotes; strip one surrounding pair so it validates and exports.  */ -}}
+{{- if and (gt (len $sopsOpReference) 1) (hasPrefix "\"" $sopsOpReference) (hasSuffix "\"" $sopsOpReference) -}}
+{{-   $sopsOpReference = $sopsOpReference | trimPrefix "\"" | trimSuffix "\"" | trim -}}
+{{- end -}}
 
 {{- /* Whether to wire SSH/Git for a YubiKey instead of the 1Password agent. */ -}}
 {{- /* Default false keeps the existing 1Password-based flow during the    */ -}}
