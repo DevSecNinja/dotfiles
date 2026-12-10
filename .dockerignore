@@ -1,0 +1,5 @@
+# The devcontainer prebuild uses the repo root as its Docker build context
+# (.devcontainer/devcontainer-prebuild.json "context": ".."). The Dockerfile
+# only copies home/, .mise.toml and script/, so keep the git metadata (and
+# any credentials in .git/config) out of the context sent to the builder.
+.git
