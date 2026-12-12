@@ -30,7 +30,7 @@ concurrency:
 
 jobs:
   links:
-    uses: DevSecNinja/.github/.github/workflows/links.yml@6917c6c616e619ff3d9ebe4de1339ad933f2000f # v5.2.0
+    uses: DevSecNinja/.github/.github/workflows/links.yml@9ff5eeebf97f7884479f42fc4b7aa9622604f85a # v6.0.1
     permissions:
       contents: read
       # Only the scheduled job uses it, for the broken-links issue.
