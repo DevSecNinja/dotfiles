@@ -23,7 +23,7 @@ env:
   # Single source of truth for the mise binary version across every job
   # (including the bats.yml caller input below). Renovate keeps it patched.
   # renovate: datasource=github-releases depName=jdx/mise
-  MISE_VERSION: "2026.11.3"
+  MISE_VERSION: "2026.11.14"
   # Devcontainer base image consumed by the container-based test jobs. This is
   # the GHCR MIRROR of mcr.microsoft.com/devcontainers/base, kept current by
   # the scheduled mirror-base-image.yaml workflow. CI never pulls from MCR
@@ -49,7 +49,7 @@ jobs:
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@bf22fcfcb4ef94a359eed55cea4b5ce7f5b98167 # main
+        uses: DevSecNinja/.github/actions/harden-runner@d67c8a3a02d5afa3a14ac6323b2a34205ea96bfc # main
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -105,7 +105,7 @@ jobs:
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@bf22fcfcb4ef94a359eed55cea4b5ce7f5b98167 # main
+        uses: DevSecNinja/.github/actions/harden-runner@d67c8a3a02d5afa3a14ac6323b2a34205ea96bfc # main
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -535,7 +535,7 @@ jobs:
       # Keep in sync with MISE_VERSION above. The env context is not available
       # in a reusable-workflow `with:` input, so this pin is tracked separately.
       # renovate: datasource=github-releases depName=jdx/mise
-      mise-version: "2026.11.3"
+      mise-version: "2026.11.14"
       test-dirs: "tests/bash/"
       check-name: "Bash Test Results (Bats)"
 
@@ -600,7 +600,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Publish Test Results
-        uses: DevSecNinja/.github/actions/test-report@5452dbd33d61b4fc58b1780f57e0b60ff131be75 # v4.10.0
+        uses: DevSecNinja/.github/actions/test-report@660bafe52392fc9d8aa36a571ca8fbc3eb9895d7 # v4.12.2
         if: always()
         with:
           paths: test-results.xml

@@ -11,7 +11,7 @@ task = "latest"
 
 # Chezmoi for dotfile management
 # renovate: datasource=github-releases depName=twpayne/chezmoi extractVersion=^v(?<version>.+)$
-chezmoi = "2.74.0"
+chezmoi = "2.74.2"
 
 # Bats for bash testing
 bats = "1.14.0"
@@ -25,14 +25,14 @@ shellcheck = "0.11.0"
 shfmt = "3.14.1"
 
 # The other lint tools run by .github/workflows/lint.yml (Renovate keeps them current)
-dprint = "0.64.3"
+dprint = "0.65.0"
 yamlfmt = "0.21.0"
 actionlint = "1.7.12"
 gitleaks = "8.30.1"
 trivy = "0.76.2"
-zizmor = "1.32.0"
+zizmor = "1.33.1"
 "pipx:yamllint" = "1.38.0"
-"pipx:checkov" = "3.4.3"
+"pipx:checkov" = "3.4.11"
 
 # SOPS and age power the Invoke-SopsOp end-to-end Pester tests
 # (tests/powershell/SopsSecrets.E2E.Tests.ps1), which use a throwaway age key.
@@ -57,7 +57,7 @@ uv = "latest"
 # release is a PyInstaller bundle that mise's github/ubi backends extract
 # incompletely, so pipx is the working install path.
 # renovate: datasource=pypi depName=apm-cli
-"pipx:apm-cli" = "0.35.0"
+"pipx:apm-cli" = "0.39.1"
 
 # Additional tools for development (commented out by default)
 # Uncomment based on your needs

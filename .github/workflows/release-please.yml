@@ -34,7 +34,7 @@ concurrency:
 jobs:
   release-please:
     # renovate: datasource=github-tags depName=DevSecNinja/.github
-    uses: DevSecNinja/.github/.github/workflows/release-please.yml@5eceec313066eefaa0fe9e3dbf4f9a5a49b55ebd # v4.2.0
+    uses: DevSecNinja/.github/.github/workflows/release-please.yml@660bafe52392fc9d8aa36a571ca8fbc3eb9895d7 # v4.12.2
     permissions:
       contents: write
       pull-requests: write
@@ -53,10 +53,10 @@ jobs:
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@bf22fcfcb4ef94a359eed55cea4b5ce7f5b98167 # main
+        uses: DevSecNinja/.github/actions/harden-runner@d67c8a3a02d5afa3a14ac6323b2a34205ea96bfc # main
 
       - name: Notify Grafana IRM
-        uses: DevSecNinja/.github/.github/actions/notify-irm@b2509636243e456253c938184dfe1855d6401e6d # main
+        uses: DevSecNinja/.github/.github/actions/notify-irm@d67c8a3a02d5afa3a14ac6323b2a34205ea96bfc # main
         with:
           webhook-url: ${{ secrets.GRAFANA_IRM_WEBHOOK_URL }}
           # `needs.*.result` is system-controlled, safe to interpolate.

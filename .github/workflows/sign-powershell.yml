@@ -78,7 +78,7 @@ jobs:
       # PR is merged, this workflow re-runs, finds no diff and opens no PR.
       - name: Mint Automation App token
         id: app-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.AUTOMATION_APP_ID }}
           private-key: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
@@ -88,7 +88,7 @@ jobs:
 
       - name: Open PR with signed scripts
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/open-pr@2af80ab424c47cb8fb112240986f6fec864d883f # v5.0.1
+        uses: DevSecNinja/.github/actions/open-pr@7f47ce5a0a00e8c36357e547fd66e5dac102f072 # v5.3.0
         with:
           github-token: ${{ steps.app-token.outputs.token }}
           commit-method: api
@@ -118,7 +118,7 @@ jobs:
       contents: read
     steps:
       - name: Notify Grafana IRM
-        uses: DevSecNinja/.github/.github/actions/notify-irm@b2509636243e456253c938184dfe1855d6401e6d # main
+        uses: DevSecNinja/.github/.github/actions/notify-irm@d67c8a3a02d5afa3a14ac6323b2a34205ea96bfc # main
         with:
           webhook-url: ${{ secrets.GRAFANA_IRM_WEBHOOK_URL }}
           # `needs.*.result` is system-controlled, safe to interpolate.
