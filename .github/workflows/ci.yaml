@@ -600,7 +600,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Publish Test Results
-        uses: DevSecNinja/.github/actions/test-report@5452dbd33d61b4fc58b1780f57e0b60ff131be75 # v4.10.0
+        uses: DevSecNinja/.github/actions/test-report@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
         if: always()
         with:
           paths: test-results.xml
