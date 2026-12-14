@@ -362,11 +362,6 @@ Describe "E2E: Complete user journey" {
     Invoke-Pester -Configuration $config
   shell: pwsh
 
-- name: Upload coverage to Codecov
-  uses: codecov/codecov-action@v4
-  with:
-    file: ./coverage.xml
-
 - name: Coverage threshold check
   run: |
     $result = Invoke-Pester -Configuration $config
