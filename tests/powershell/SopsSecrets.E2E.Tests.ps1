@@ -420,6 +420,20 @@ Describe 'Invoke-SopsOp end-to-end (real sops, fake op)' -Tag 'E2E' -Skip:$e2eSk
             (Get-E2EDecrypted)['OLD_KEY'] | Should -Be 'old-value-e2e-xyz'
         }
 
+        It 'treats closing the editor without changes as success and skips validation' {
+            $env:EDITOR_STUB_ACTION = 'none'
+            $before = Get-FileHash -LiteralPath (Join-Path $script:Repo 'secret.sops.env')
+
+            $result = Invoke-E2ESopsOp @{ Mode = 'Edit'; File = 'secret.sops.env'; Reference = $script:Reference; Variable = @('DOMAINNAME') }
+
+            $result.ExitCode | Should -Be 0 -Because $result.Output
+            $result.Output | Should -Match 'No changes made'
+            $result.Output | Should -Not -Match 'Validate secrets'
+            @(Get-E2EOpLog).Count | Should -Be 1
+            (Get-FileHash -LiteralPath (Join-Path $script:Repo 'secret.sops.env')).Hash | Should -Be $before.Hash
+            @(Get-ChildItem -LiteralPath $script:Tmp -Recurse -Force).Count | Should -Be 0
+        }
+
         It 'does not retry or leave files when the editor fails' {
             $env:EDITOR_STUB_ACTION = 'fail'
 

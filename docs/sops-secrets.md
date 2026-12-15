@@ -48,6 +48,10 @@ Invoke-SopsOp -Mode Validate -File services/app/secret.sops.env -Variable DB_PAS
 | `-RepoRoot`  | Repository with the `scripts/` helpers. Defaults to the current directory.          |
 | `-Force`     | Skip the confirmation prompt (the disclosure is still printed).                     |
 
+In Edit mode, closing the editor without changes makes sops exit with code 200
+("File has not changed"). `Invoke-SopsOp` reports that as "No changes made",
+skips validation and succeeds. Any other non-zero exit code still fails.
+
 ### Removing keys (Unset mode)
 
 `-Mode Unset` runs `sops unset --input-type dotenv --output-type dotenv <file> '["KEY"]'`
@@ -93,7 +97,8 @@ Use one of:
 #### Optional per-machine default (chezmoi)
 
 `chezmoi init` asks once, on interactive runs only, for an optional
-`sopsOpReference` (enter the full `op://<vault>/<item>/<field>` reference).
+`sopsOpReference` (enter the full `op://<vault>/<item>/<field>` reference;
+one surrounding pair of double quotes, as 1Password copies it, is stripped).
 Leave it empty to skip: nothing is set and nothing breaks.
 The value is stored only in the local chezmoi config
 (`~/.config/chezmoi/chezmoi.yaml`), never in the repository. When set,
