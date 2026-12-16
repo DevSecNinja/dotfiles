@@ -118,7 +118,7 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
                 $script:Calls[0].Args[2] | Should -Be '--'
                 $script:Calls[0].EnvContent | Should -Be "SOPS_AGE_KEY=`"$Ref`"`n"
                 $script:Calls[0].SopsBin | Should -Be 'C:/tools/mise/sops.exe'
-                $script:Calls[0].SopsEditor | Should -Be 'code --wait'
+                $script:Calls[0].SopsEditor | Should -Match ' DB_PASSWORD code --wait$' -Because 'DB_PASSWORD is not in the file yet'
                 $script:Calls[1].Args | Should -Contain 'scripts/validate-sops-secrets.sh'
                 $script:Calls[1].Args | Should -Contain 'DB_PASSWORD'
             }
@@ -343,6 +343,151 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
                 $script:Calls.Count | Should -Be 1
                 $script:Calls[0].Args | Should -Contain 'scripts/validate-sops-secrets.sh'
             }
+        }
+
+        It "Should route Edit mode through the placeholder hook for missing -Variable keys only" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                Invoke-SopsOp -File 'secret.sops.env' -Variable 'EXISTING', 'NEW_A', 'NEW_B', 'NEW_A' -Reference $Ref -RepoRoot $Repo -Force
+
+                $script:Calls.Count | Should -Be 2 -Because 'the placeholders need no extra op call'
+                $editor = $script:Calls[0].SopsEditor
+                $editor | Should -Match "-File '[^']*Invoke-SopsPlaceholderEditor\.ps1' NEW_A,NEW_B code --wait$"
+                $editor | Should -Match "^'[^']+' -NoLogo -NoProfile -NonInteractive "
+                $hook = [regex]::Match($editor, "-File '([^']+)'").Groups[1].Value
+                Test-Path -LiteralPath $hook | Should -BeTrue
+                $script:Calls[1].Args | Should -Contain 'NEW_A'
+                Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -like '*Not yet in the file: NEW_A, NEW_B*' }
+                $env:SOPS_EDITOR | Should -Be 'previous-editor'
+            }
+        }
+
+        It "Should keep the plain editor when every -Variable key is already present" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                Invoke-SopsOp -File 'secret.sops.env' -Variable 'EXISTING', 'OLD_KEY' -Reference $Ref -RepoRoot $Repo -Force
+                $script:Calls[0].SopsEditor | Should -Be 'code --wait'
+                Should -Not -Invoke Write-Host -ParameterFilter { "$Object" -like '*Not yet in the file*' }
+            }
+        }
+
+        It "Should match existing keys case-sensitively when choosing placeholders" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                Invoke-SopsOp -File 'secret.sops.env' -Variable 'existing' -Reference $Ref -RepoRoot $Repo -Force
+                $script:Calls[0].SopsEditor | Should -Match ' existing code --wait$'
+            }
+        }
+
+        It "Should fail clearly for a file that does not exist, without creating it" {
+            InModuleScope DotfilesHelpers -Parameters @{ Repo = $script:repo.FullName; Ref = $script:ref } {
+                param($Repo, $Ref)
+                { Invoke-SopsOp -File 'new.sops.env' -Variable 'A' -Reference $Ref -RepoRoot $Repo -Force } |
+                    Should -Throw '*File not found: new.sops.env*does not create new secret files*sops edit new.sops.env*'
+                Test-Path -LiteralPath (Join-Path $Repo 'new.sops.env') | Should -BeFalse
+                $script:Calls.Count | Should -Be 0
+            }
+        }
+    }
+
+    Context "Placeholder editor hook" {
+        BeforeAll {
+            $script:Hook = Join-Path $script:RepoRoot 'home/dot_config/powershell/modules/DotfilesHelpers/Scripts/Invoke-SopsPlaceholderEditor.ps1'
+            $script:PwshExe = (Get-Process -Id $PID).Path
+        }
+
+        BeforeEach {
+            # Stub editor: logs what it saw and applies $env:HOOK_STUB_FILL (NAME=value) to an empty NAME= line.
+            $script:Stub = Join-Path $script:repo.FullName 'editor-stub.ps1'
+            $script:StubLog = Join-Path $script:repo.FullName 'editor-stub.log'
+            Set-Content -LiteralPath $script:Stub -Value @(
+                '$path = $args[-1]'
+                '$text = [System.IO.File]::ReadAllText($path)'
+                '[System.IO.File]::WriteAllText($env:HOOK_STUB_LOG, $text.Replace("`r", "\r").Replace("`n", "\n"))'
+                'if ($env:HOOK_STUB_FILL) {'
+                '    $name = $env:HOOK_STUB_FILL.Split("=")[0]'
+                '    $text = $text -creplace "(?m)^$name=(?=\r?(\n|\z))", $env:HOOK_STUB_FILL'
+                '    [System.IO.File]::WriteAllText($path, $text)'
+                '}'
+                'if ($env:HOOK_STUB_CLEAR) {'
+                '    $text = $text -creplace "(?m)^$($env:HOOK_STUB_CLEAR)=[^\r\n]*", "$($env:HOOK_STUB_CLEAR)="'
+                '    [System.IO.File]::WriteAllText($path, $text)'
+                '}'
+                'exit ([int]$env:HOOK_STUB_EXIT)'
+            )
+            $script:Target = Join-Path $script:repo.FullName 'plain.env'
+            $env:HOOK_STUB_LOG = $script:StubLog
+            $env:HOOK_STUB_FILL = ''
+            $env:HOOK_STUB_CLEAR = ''
+            $env:HOOK_STUB_EXIT = '0'
+        }
+
+        AfterEach {
+            Remove-Item Env:HOOK_STUB_LOG, Env:HOOK_STUB_FILL, Env:HOOK_STUB_CLEAR, Env:HOOK_STUB_EXIT -ErrorAction SilentlyContinue
+        }
+
+        It "Should drop a key cleared again when sops reopens the editor after a parse error" {
+            [System.IO.File]::WriteAllText($script:Target, "A=1`n")
+
+            # First editor run: the user fills NEW_A; sops then rejects another line and reopens the same file.
+            $env:HOOK_STUB_FILL = 'NEW_A=filled'
+            & $script:PwshExe -NoProfile -NonInteractive -File $script:Hook 'NEW_A' $script:PwshExe -NoProfile -File $script:Stub $script:Target
+            [System.IO.File]::ReadAllText($script:Target) | Should -BeExactly "A=1`nNEW_A=filled`n"
+
+            # Second run: NEW_A is already in the buffer, so it is not added again, but the user clears it.
+            $env:HOOK_STUB_FILL = ''
+            $env:HOOK_STUB_CLEAR = 'NEW_A'
+            & $script:PwshExe -NoProfile -NonInteractive -File $script:Hook 'NEW_A' $script:PwshExe -NoProfile -File $script:Stub $script:Target
+            $LASTEXITCODE | Should -Be 0
+            Get-Content -LiteralPath $script:StubLog -Raw | Should -Be 'A=1\nNEW_A=filled\n'
+            [System.IO.File]::ReadAllText($script:Target) | Should -BeExactly "A=1`n"
+        }
+
+        It "Should show missing keys as empty lines, keep a filled one and drop the empty one" {
+            [System.IO.File]::WriteAllText($script:Target, "# note`nA=1`nB=2`n")
+            $env:HOOK_STUB_FILL = 'NEW_A=filled'
+
+            & $script:PwshExe -NoProfile -NonInteractive -File $script:Hook 'NEW_A,A,NEW_B' $script:PwshExe -NoProfile -File $script:Stub $script:Target
+            $LASTEXITCODE | Should -Be 0
+
+            Get-Content -LiteralPath $script:StubLog -Raw | Should -Be '# note\nA=1\nB=2\nNEW_A=\nNEW_B=\n'
+            [System.IO.File]::ReadAllText($script:Target) | Should -BeExactly "# note`nA=1`nB=2`nNEW_A=filled`n"
+        }
+
+        It "Should restore the exact original when nothing is filled in" {
+            [System.IO.File]::WriteAllText($script:Target, "A=1`r`nB=2")
+
+            & $script:PwshExe -NoProfile -NonInteractive -File $script:Hook 'NEW_A' $script:PwshExe -NoProfile -File $script:Stub $script:Target
+            $LASTEXITCODE | Should -Be 0
+
+            Get-Content -LiteralPath $script:StubLog -Raw | Should -Be 'A=1\r\nB=2\r\nNEW_A=\r\n'
+            [System.IO.File]::ReadAllText($script:Target) | Should -BeExactly "A=1`r`nB=2"
+        }
+
+        It "Should pass the editor's exit code through and still remove the placeholders" {
+            [System.IO.File]::WriteAllText($script:Target, "A=1`n")
+            $env:HOOK_STUB_EXIT = '7'
+
+            & $script:PwshExe -NoProfile -NonInteractive -File $script:Hook 'NEW_A' $script:PwshExe -NoProfile -File $script:Stub $script:Target
+            $LASTEXITCODE | Should -Be 7
+            [System.IO.File]::ReadAllText($script:Target) | Should -BeExactly "A=1`n"
+        }
+
+        It "Should add nothing when every key is present and pass editor options through" {
+            [System.IO.File]::WriteAllText($script:Target, "A=1`n")
+
+            & $script:PwshExe -NoProfile -NonInteractive -File $script:Hook 'A' $script:PwshExe -NoProfile -File $script:Stub --wait $script:Target
+            $LASTEXITCODE | Should -Be 0
+            Get-Content -LiteralPath $script:StubLog -Raw | Should -Be 'A=1\n'
+        }
+
+        It "Should refuse an invalid key name without touching the file" {
+            [System.IO.File]::WriteAllText($script:Target, "A=1`n")
+
+            & $script:PwshExe -NoProfile -NonInteractive -File $script:Hook 'BAD-NAME' $script:PwshExe -NoProfile -File $script:Stub $script:Target 2>$null
+            $LASTEXITCODE | Should -Be 2
+            Test-Path -LiteralPath $script:StubLog | Should -BeFalse
+            [System.IO.File]::ReadAllText($script:Target) | Should -BeExactly "A=1`n"
         }
     }
 

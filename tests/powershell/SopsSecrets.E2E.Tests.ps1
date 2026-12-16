@@ -405,6 +405,51 @@ Describe 'Invoke-SopsOp end-to-end (real sops, fake op)' -Tag 'E2E' -Skip:$e2eSk
             $opLog | ForEach-Object { $_ | Should -Match 'key_cmd=unset' }
         }
 
+        It 'pre-fills a missing -Variable as an empty line and keeps the existing keys in order' {
+            $env:EDITOR_STUB_ACTION = 'fill'
+            $env:EDITOR_STUB_VALUE = 'filled-e2e-value'
+
+            $result = Invoke-E2ESopsOp @{ Mode = 'Edit'; File = 'secret.sops.env'; Reference = $script:Reference; Variable = @('NEW_KEY', 'DOMAINNAME') }
+
+            $result.ExitCode | Should -Be 0 -Because $result.Output
+            (@(Get-Content -LiteralPath $script:EditorLog))[0] | Should -Match 'placeholder=yes'
+            $values = Get-E2EDecrypted
+            $values['NEW_KEY'] | Should -Be 'filled-e2e-value'
+            $values['OLD_KEY'] | Should -Be 'old-value-e2e-xyz'
+            $keys = @(Get-Content -LiteralPath $script:SecretFile | ForEach-Object { ($_ -split '=', 2)[0] } | Where-Object { $_ -notlike 'sops_*' })
+            ($keys -join ',') | Should -Be 'DOMAINNAME,API_TOKEN,OLD_KEY,KEEP_ME,NEW_KEY'
+            Assert-E2ENoLeak -Text $result.Output -Extra ($script:Plaintexts + 'filled-e2e-value')
+            @(Get-ChildItem -LiteralPath $script:Tmp -Recurse -Force).Count | Should -Be 0
+            @(Get-E2EOpLog).Count | Should -Be 2 -Because 'the placeholders need no extra op call'
+        }
+
+        It 'drops a placeholder that is left empty instead of saving it' {
+            $env:EDITOR_STUB_ACTION = 'fill'
+            $env:EDITOR_STUB_VALUE = 'filled-e2e-value'
+
+            $result = Invoke-E2ESopsOp @{ Mode = 'Edit'; File = 'secret.sops.env'; Reference = $script:Reference; Variable = @('NEW_KEY', 'LEFT_EMPTY') }
+
+            $result.ExitCode | Should -Not -Be 0
+            $result.Output | Should -Match 'missing variable: LEFT_EMPTY'
+            $values = Get-E2EDecrypted
+            $values['NEW_KEY'] | Should -Be 'filled-e2e-value'
+            $values.ContainsKey('LEFT_EMPTY') | Should -BeFalse
+            (Get-Content -LiteralPath $script:SecretFile -Raw) | Should -Not -Match '(?m)^LEFT_EMPTY='
+        }
+
+        It 'leaves the file untouched when every placeholder stays empty' {
+            $env:EDITOR_STUB_ACTION = 'none'
+            $before = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($script:SecretFile))
+
+            $result = Invoke-E2ESopsOp @{ Mode = 'Edit'; File = 'secret.sops.env'; Reference = $script:Reference; Variable = @('NEW_KEY') }
+
+            (@(Get-Content -LiteralPath $script:EditorLog))[0] | Should -Match 'placeholder=yes'
+            $result.ExitCode | Should -Not -Be 0 -Because 'sops reports that the file has not changed'
+            $result.Output | Should -Match 'File has not changed'
+            [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($script:SecretFile)) | Should -Be $before
+            @(Get-ChildItem -LiteralPath $script:Tmp -Recurse -Force).Count | Should -Be 0
+        }
+
         It 'does not print the edited line when sops rejects malformed dotenv input' {
             $env:EDITOR_STUB_ACTION = 'malformed'
             $env:EDITOR_STUB_VALUE = 'leaky-e2e-plaintext'

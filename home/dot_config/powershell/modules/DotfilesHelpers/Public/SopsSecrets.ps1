@@ -295,7 +295,13 @@ function Invoke-SopsOp {
           Edit      `sops edit` in VS Code (`code --wait`), then the repo
                     validator when -Variable is given. The editor file is
                     plaintext under %TEMP%\<digits>\; keep it out of VS Code
-                    Local History (see docs/sops-secrets.md).
+                    Local History (see docs/sops-secrets.md). A -Variable key
+                    the file does not have yet opens as an empty `NAME=` line
+                    at the end of the editor buffer; a line still empty when
+                    the editor closes is dropped before sops re-encrypts, so no
+                    empty placeholder is ever saved. The placeholders exist only
+                    in sops's own temp file (an editor hook adds and removes
+                    them), so there is no extra plaintext file or op call.
           Generate  Add the GENERATE sentinel for each missing NAME=BYTES
                     variable (`sops set --value-stdin`), run
                     scripts/generate-sops-secrets.sh, then the validator.
@@ -310,6 +316,8 @@ function Invoke-SopsOp {
 
     .PARAMETER File
         The encrypted dotenv file, relative to -RepoRoot (e.g. services/app/secret.sops.env).
+        It must exist; new files are created once with sops so the repository's
+        .sops.yaml creation rules choose the recipients.
 
     .PARAMETER Reference
         The 1Password secret reference holding the Age key (op://<vault>/<item>/<field>).
@@ -320,8 +328,10 @@ function Invoke-SopsOp {
         Edit (default), Generate, Unset or Validate.
 
     .PARAMETER Variable
-        Edit/Unset/Validate: variable names the validator must find. Generate:
-        NAME=BYTES specs (16 to 1024 bytes). Required for Generate and Validate.
+        Edit/Unset/Validate: variable names the validator must find. In Edit
+        mode, names missing from the file are pre-filled as empty NAME= lines
+        in the editor. Generate: NAME=BYTES specs (16 to 1024 bytes). Required
+        for Generate and Validate.
 
     .PARAMETER Remove
         Unset mode only: variable names to remove from the file. They must exist
@@ -339,6 +349,9 @@ function Invoke-SopsOp {
 
     .EXAMPLE
         Invoke-SopsOp -File services/app/secret.sops.env -Variable DB_PASSWORD -Reference $ref
+
+        Opens the file in VS Code. If DB_PASSWORD is not in the file yet, the
+        editor shows an empty DB_PASSWORD= line to fill in.
 
     .EXAMPLE
         Invoke-SopsOp -Mode Generate -File services/app/secret.sops.env -Variable DB_PASSWORD=32
@@ -451,7 +464,11 @@ function Invoke-SopsOp {
     $RepoRoot = (Resolve-Path -LiteralPath $RepoRoot -ErrorAction Stop).Path
     $targetPath = Join-Path $RepoRoot $File
     if (-not (Test-Path -LiteralPath $targetPath -PathType Leaf)) {
-        throw "File not found: $File"
+        # New files are not created here: the repository's .sops.yaml creation rules
+        # must pick the recipients, which is worth a deliberate first step.
+        throw ("File not found: $File. Invoke-SopsOp does not create new secret files. " +
+            "Create it once with sops from the repository root (e.g. 'sops edit $File' with your .sops.yaml creation rules), " +
+            'replace the example content, then run Invoke-SopsOp again. See docs/sops-secrets.md.')
     }
     $targetText = Get-Content -LiteralPath $targetPath -Raw
     if ($targetText -notmatch '(?m)^sops_version=') {
@@ -508,6 +525,39 @@ function Invoke-SopsOp {
     }
 
     $fileArg = $File.Replace('\', '/')
+
+    # Edit mode: keys named in -Variable but absent from the file are offered as
+    # empty NAME= lines inside the sops editor buffer (see Scripts/Invoke-SopsPlaceholderEditor.ps1).
+    $placeholderKeys = @()
+    $editorCommand = 'code --wait'
+    if ($Mode -eq 'Edit') {
+        foreach ($name in $names) {
+            if ($placeholderKeys -cnotcontains $name -and $targetText -cnotmatch "(?m)^$([regex]::Escape($name))=") {
+                $placeholderKeys += $name
+            }
+        }
+    }
+    if ($placeholderKeys.Count -gt 0) {
+        $hostExe = if ($PSVersionTable.PSEdition -ne 'Core') { Join-Path $PSHOME 'powershell.exe' }
+        elseif ($IsWindows) { Join-Path $PSHOME 'pwsh.exe' }
+        else { Join-Path $PSHOME 'pwsh' }
+        if (-not (Test-Path -LiteralPath $hostExe -PathType Leaf)) {
+            $hostExe = (Get-Process -Id $PID).Path
+        }
+        $hookScript = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../Scripts/Invoke-SopsPlaceholderEditor.ps1'))
+        if (-not (Test-Path -LiteralPath $hookScript -PathType Leaf)) {
+            throw "The sops placeholder editor hook was not found at $hookScript."
+        }
+        # sops splits SOPS_EDITOR like a POSIX shell; single quotes keep Windows paths literal.
+        if ($hostExe.Contains("'") -or $hookScript.Contains("'")) {
+            Write-Warning "The PowerShell or module path contains a single quote, which SOPS_EDITOR cannot carry; add $($placeholderKeys -join ', ') in the editor yourself."
+            $placeholderKeys = @()
+        }
+        else {
+            $editorCommand = "'$hostExe' -NoLogo -NoProfile -NonInteractive -File '$hookScript' $($placeholderKeys -join ',') code --wait"
+        }
+    }
+
     $missingSentinels = @()
     if ($Mode -eq 'Generate') {
         foreach ($spec in $generateSpecs) {
@@ -533,6 +583,9 @@ function Invoke-SopsOp {
         'Edit' {
             Write-Host "  - $File opens in VS Code via sops as a PLAINTEXT temp file under %TEMP%; close the editor to re-encrypt it."
             Write-Host "  - Changed file: $File (re-encrypted in place)."
+            if ($placeholderKeys.Count -gt 0) {
+                Write-Host "  - Not yet in the file: $($placeholderKeys -join ', '). They open as empty NAME= lines in the editor; fill in the values. A line left empty is dropped before sops re-encrypts, so no empty placeholder is saved."
+            }
             # Static reminder only: the user's VS Code settings are never read or changed.
             Write-Host "  - Note: VS Code Local History can keep a copy of the plaintext temp file. Make sure workbench.localHistory.exclude covers $(Split-Path -Leaf $File) in the settings of the window that opens it: the active profile's user settings, or the repository workspace settings only if the file opens in that workspace window (see docs/sops-secrets.md)."
         }
@@ -579,7 +632,7 @@ function Invoke-SopsOp {
 
         switch ($Mode) {
             'Edit' {
-                $env:SOPS_EDITOR = 'code --wait'
+                $env:SOPS_EDITOR = $editorCommand
                 Invoke-SopsOpStep -Name 'Edit secrets with sops' -EnvFile $envFile -FilePath $sopsPath `
                     -ArgumentList @('edit', '--input-type', 'dotenv', '--output-type', 'dotenv', $fileArg)
                 if ($names.Count -gt 0) {
