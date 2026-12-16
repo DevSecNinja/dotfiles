@@ -409,16 +409,38 @@ Describe "Invoke-SopsOp Function" -Tag "Unit" {
                 '    $text = $text -creplace "(?m)^$name=(?=\r?(\n|\z))", $env:HOOK_STUB_FILL'
                 '    [System.IO.File]::WriteAllText($path, $text)'
                 '}'
+                'if ($env:HOOK_STUB_CLEAR) {'
+                '    $text = $text -creplace "(?m)^$($env:HOOK_STUB_CLEAR)=[^\r\n]*", "$($env:HOOK_STUB_CLEAR)="'
+                '    [System.IO.File]::WriteAllText($path, $text)'
+                '}'
                 'exit ([int]$env:HOOK_STUB_EXIT)'
             )
             $script:Target = Join-Path $script:repo.FullName 'plain.env'
             $env:HOOK_STUB_LOG = $script:StubLog
             $env:HOOK_STUB_FILL = ''
+            $env:HOOK_STUB_CLEAR = ''
             $env:HOOK_STUB_EXIT = '0'
         }
 
         AfterEach {
-            Remove-Item Env:HOOK_STUB_LOG, Env:HOOK_STUB_FILL, Env:HOOK_STUB_EXIT -ErrorAction SilentlyContinue
+            Remove-Item Env:HOOK_STUB_LOG, Env:HOOK_STUB_FILL, Env:HOOK_STUB_CLEAR, Env:HOOK_STUB_EXIT -ErrorAction SilentlyContinue
+        }
+
+        It "Should drop a key cleared again when sops reopens the editor after a parse error" {
+            [System.IO.File]::WriteAllText($script:Target, "A=1`n")
+
+            # First editor run: the user fills NEW_A; sops then rejects another line and reopens the same file.
+            $env:HOOK_STUB_FILL = 'NEW_A=filled'
+            & $script:PwshExe -NoProfile -NonInteractive -File $script:Hook 'NEW_A' $script:PwshExe -NoProfile -File $script:Stub $script:Target
+            [System.IO.File]::ReadAllText($script:Target) | Should -BeExactly "A=1`nNEW_A=filled`n"
+
+            # Second run: NEW_A is already in the buffer, so it is not added again, but the user clears it.
+            $env:HOOK_STUB_FILL = ''
+            $env:HOOK_STUB_CLEAR = 'NEW_A'
+            & $script:PwshExe -NoProfile -NonInteractive -File $script:Hook 'NEW_A' $script:PwshExe -NoProfile -File $script:Stub $script:Target
+            $LASTEXITCODE | Should -Be 0
+            Get-Content -LiteralPath $script:StubLog -Raw | Should -Be 'A=1\nNEW_A=filled\n'
+            [System.IO.File]::ReadAllText($script:Target) | Should -BeExactly "A=1`n"
         }
 
         It "Should show missing keys as empty lines, keep a filled one and drop the empty one" {

@@ -8,9 +8,11 @@
     that the encrypted file does not have yet. sops decrypts into its own temp
     file and runs the editor on it; this script works only on that file, so no
     other plaintext file is written and every change is encrypted by sops with
-    the file's existing recipients. A placeholder the user leaves empty (exactly
+    the file's existing recipients. A requested key the user leaves empty (exactly
     `NAME=`) is removed again before sops re-encrypts, so it never reaches the
-    encrypted file. If the editor fails, sops discards the temp file.
+    encrypted file, also when sops reopens the editor after a parse error. Pass
+    only keys that the encrypted file does not have. If the editor fails, sops
+    discards the temp file.
 
     Arguments are positional and read from $args, so editor options such as
     --wait are never bound as PowerShell parameters:
@@ -56,10 +58,14 @@ catch {
     [Console]::Error.WriteLine("sops placeholder editor: could not run the editor '$editor'.")
 }
 finally {
-    if ($added.Count -gt 0 -and (Test-Path -LiteralPath $path)) {
+    # Clean up every requested key, not only the ones added in this run: when sops
+    # reopens the editor after a parse error, a key filled in the first run is no
+    # longer "added" but may have been cleared again. Invoke-SopsOp passes only
+    # keys the encrypted file does not have, so an empty line is always a placeholder.
+    if ($names.Count -gt 0 -and (Test-Path -LiteralPath $path)) {
         $edited = [System.IO.File]::ReadAllText($path)
         $cleaned = $edited
-        foreach ($name in $added) {
+        foreach ($name in $names) {
             $cleaned = $cleaned -creplace "(?m)^$([regex]::Escape($name))=\r?(\n|\z)", ''
         }
         # Nothing filled in: restore the exact original so sops sees no change.

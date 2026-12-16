@@ -65,7 +65,8 @@ How it stays safe:
     already creates. A small editor hook
     (`DotfilesHelpers/Scripts/Invoke-SopsPlaceholderEditor.ps1`, set as
     `SOPS_EDITOR` for that one call) adds the lines, runs `code --wait`, and
-    afterwards removes every placeholder that is still exactly `NAME=`. No other
+    afterwards removes every placeholder that is still exactly `NAME=`, also
+    when sops reopens the editor after a parse error. No other
     plaintext file is written and no extra `op run` call (or 1Password prompt)
     is needed.
 - sops re-encrypts with the file's own recipients and MAC, so existing keys,
