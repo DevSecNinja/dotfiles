@@ -2,11 +2,12 @@
 # Test-only fake of `code --wait <file>`, used by SopsSecrets.E2E.Tests.ps1 as the
 # SOPS editor. Behaviour comes from $EDITOR_STUB_ACTION:
 #   append  add NEW_KEY=$EDITOR_STUB_VALUE to the file
+#   fill    replace an empty NEW_KEY= placeholder line with NEW_KEY=$EDITOR_STUB_VALUE
 #   none    leave the file unchanged
 #   fail    exit non-zero without touching the file
 #   malformed  append a line that is not KEY=value (sops then quotes it in its error)
-# The edited path and whether it held decrypted content are logged to
-# $EDITOR_STUB_LOG; the content itself is never logged.
+# The edited path, whether it held decrypted content and whether it held an empty
+# NEW_KEY= placeholder are logged to $EDITOR_STUB_LOG; the content itself is never logged.
 set -euo pipefail
 
 file="${!#}"
@@ -19,11 +20,17 @@ fi
 if [[ -n "${EDITOR_STUB_LOG:-}" ]]; then
     plaintext="no"
     grep -q '^API_TOKEN=tok-' "${unix_file}" && plaintext="yes"
-    printf 'path=%s | plaintext=%s\n' "${file}" "${plaintext}" >>"${EDITOR_STUB_LOG}"
+    placeholder="no"
+    grep -qE $'^NEW_KEY=\r?$' "${unix_file}" && placeholder="yes"
+    printf 'path=%s | plaintext=%s | placeholder=%s\n' "${file}" "${plaintext}" "${placeholder}" >>"${EDITOR_STUB_LOG}"
 fi
 
 case "${EDITOR_STUB_ACTION:-none}" in
 append) printf 'NEW_KEY=%s\n' "${EDITOR_STUB_VALUE:-new-value}" >>"${unix_file}" ;;
+fill)
+    awk -v value="${EDITOR_STUB_VALUE:-new-value}" '{ line = $0; sub(/\r$/, "", line); if (line == "NEW_KEY=") $0 = "NEW_KEY=" value; print }' \
+        "${unix_file}" >"${unix_file}.tmp" && mv "${unix_file}.tmp" "${unix_file}"
+    ;;
 none) ;;
 fail) exit 1 ;;
 malformed)

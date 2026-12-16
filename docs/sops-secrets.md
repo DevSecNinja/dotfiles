@@ -42,11 +42,61 @@ Invoke-SopsOp -Mode Validate -File services/app/secret.sops.env -Variable DB_PAS
 | `-File`      | Encrypted dotenv file, relative to `-RepoRoot`.                                     |
 | `-Reference` | `op://<vault>/<item>/<field>` of the Age key. Defaults to `$env:SOPS_OP_REFERENCE`. |
 | `-Mode`      | `Edit` (default), `Generate`, `Unset` or `Validate`.                                |
-| `-Variable`  | Variable names to validate, or `NAME=BYTES` specs in Generate mode.                 |
+| `-Variable`  | Names to validate (Edit: missing ones open as empty lines), or `NAME=BYTES`.        |
 | `-Remove`    | Unset mode: keys to remove. They must exist and may not be in `-Variable`.          |
 | `-ShowDiff`  | Unset mode: print `git diff --stat` and check removed keys show only as `-` lines.  |
 | `-RepoRoot`  | Repository with the `scripts/` helpers. Defaults to the current directory.          |
 | `-Force`     | Skip the confirmation prompt (the disclosure is still printed).                     |
+
+### Adding new keys (Edit mode)
+
+In Edit mode, every `-Variable` name that the file does not contain yet opens
+as an empty `NAME=` line at the end of the editor buffer, so you only type the
+values:
+
+```powershell
+# NEW_TOKEN is not in the file yet: VS Code opens with an empty NEW_TOKEN= line
+Invoke-SopsOp -File services/app/secret.sops.env -Variable NEW_TOKEN, DB_PASSWORD
+```
+
+How it stays safe:
+
+- The placeholders exist only in the plaintext temp file that `sops edit`
+    already creates. A small editor hook
+    (`DotfilesHelpers/Scripts/Invoke-SopsPlaceholderEditor.ps1`, set as
+    `SOPS_EDITOR` for that one call) adds the lines, runs `code --wait`, and
+    afterwards removes every placeholder that is still exactly `NAME=`. No other
+    plaintext file is written and no extra `op run` call (or 1Password prompt)
+    is needed.
+- sops re-encrypts with the file's own recipients and MAC, so existing keys,
+    their order and comments are kept; new keys are appended at the end.
+- Nothing empty is ever saved. Leave a line empty (or close the editor without
+    changes) and that key stays absent. When no value was filled in at all, the
+    file is untouched and sops reports `File has not changed, exiting.` (exit
+    code 200, shown as a failed edit step). A key left empty then fails the
+    validator as `missing variable: NAME`, which tells you what is still to do.
+    No `CHANGE_ME`-style sentinel is written.
+- If the editor fails or you press Ctrl+C, sops discards the temp file and the
+    encrypted file is unchanged.
+
+Existing keys are matched case-sensitively, like sops does. Keys that are
+already in the file are edited as before.
+
+`sops set` was considered and not used: it needs a value, so it would save an
+empty encrypted placeholder before the editor opens, and removing an unfilled
+one afterwards would need another decrypt and another `op run` call that can
+itself fail and leave the placeholder behind.
+
+### New files
+
+`Invoke-SopsOp` only works on existing encrypted files and fails with
+`File not found: ...` otherwise. Create a new file once from the repository
+root with `sops edit <file>`: sops picks the recipients from the repository's
+`.sops.yaml` creation rules and opens its example content, which you replace
+with your keys. This needs only the public recipients, not the Age key. Set
+`$env:SOPS_EDITOR = 'code --wait'` first to use VS Code (and keep the
+[Local History](#keep-the-plaintext-out-of-vs-code-local-history) exclusion in
+mind). After that, use `Invoke-SopsOp` as usual.
 
 ### Removing keys (Unset mode)
 
@@ -153,7 +203,8 @@ confirmation:
 - how many `op run` calls will happen (each can show an authorization prompt),
 - that the CLI authorization is broad but only the configured Age key
     reference is read, and nothing in 1Password changes,
-- that Edit mode opens a plaintext temp file,
+- that Edit mode opens a plaintext temp file, and which missing keys it
+    pre-fills as empty lines,
 - which file changes.
 
 `op run` resolves every `op://` value in the inherited environment, not only
@@ -225,7 +276,8 @@ the real `sops` and `age` with a throwaway Age key and a throwaway git
 repository. 1Password has no official mock, so a stub `op` fakes only
 `op run --env-file F -- cmd` (resolving the fake reference to the throwaway
 key) and fails on any other subcommand. They cover Edit (with an editor
-stub), Generate, Unset and Validate, including the real `sops set` and
+stub, including pre-filled placeholders that are filled, left empty or all
+left empty), Generate, Unset and Validate, including the real `sops set` and
 `sops unset` index syntax, and check that no plaintext is left in `TEMP` and
 that neither the key nor the reference is printed.
 
@@ -245,4 +297,6 @@ does). Run them locally with:
 | `Could not resolve sops with 'mise which sops'`   | Run `mise install` in the target repository.                           |
 | `Git Bash ... was not found`                      | Install Git for Windows.                                               |
 | `does not look like a SOPS-encrypted dotenv file` | The file has no `sops_version=` line; check the path.                  |
+| `File not found: ...`                             | Create it once with `sops edit <file>`, see [New files](#new-files).   |
+| `File has not changed, exiting.` (exit code 200)  | No value was entered; nothing was saved. Run again and fill the lines. |
 | Step failed with exit code N                      | Read the message above it, fix the cause, run the command again.       |
