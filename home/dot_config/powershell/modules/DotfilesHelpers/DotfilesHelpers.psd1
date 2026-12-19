@@ -20,6 +20,7 @@
         'Get-DevDrivePath'
         'Get-ProjectsPath'
         'Set-DevDrivePackageCache'
+        'Test-DevDrivePackageCache'
 
         # System utilities
         'which'
