@@ -55,7 +55,7 @@ jobs:
 
       - name: Generate AI commits badge
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/ai-commits-badge@19b7e3c8460e63bbb0966a73297b83f4606b1e95 # v3.7.0
+        uses: DevSecNinja/.github/actions/ai-commits-badge@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
         with:
           out: site/badges
 
