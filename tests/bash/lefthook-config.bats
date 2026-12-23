@@ -12,15 +12,21 @@ setup() {
 	[ -f "$LEFTHOOK_CONFIG" ]
 }
 
+@test "lefthook-config: extends the synced shared hooks" {
+	# actionlint, zizmor, yamlfmt, yamllint, shfmt, dprint, gitleaks, cocogitto and
+	# the pre-push conflict check come from .lefthook/shared.toml (config-sync).
+	grep -qx 'extends = \[".lefthook/shared.toml"\]' "$LEFTHOOK_CONFIG"
+}
+
 @test "lefthook-config: pre-commit shell commands are configured" {
-	grep -q "\[pre-commit.commands.shellcheck\]" "$LEFTHOOK_CONFIG"
-	grep -q "\[pre-commit.commands.shfmt\]" "$LEFTHOOK_CONFIG"
+	# The shared shellcheck is skipped in favour of this repo's own.
+	grep -A1 -x "\[pre-commit.commands.shellcheck\]" "$LEFTHOOK_CONFIG" | grep -qx "skip = true"
+	grep -q "\[pre-commit.commands.shellcheck-dotfiles\]" "$LEFTHOOK_CONFIG"
 	grep -q "\[pre-commit.commands.file-set-execution-bit\]" "$LEFTHOOK_CONFIG"
 }
 
-@test "lefthook-config: shellcheck and shfmt run on staged shell files" {
-	grep -q "shellcheck -x --exclude=SC2310,SC2311,SC2312 {staged_files}" "$LEFTHOOK_CONFIG"
-	grep -q "shfmt --write {staged_files}" "$LEFTHOOK_CONFIG"
+@test "lefthook-config: shellcheck runs on staged shell files with the repo exclusions" {
+	grep -q "shellcheck -x --exclude=SC2310,SC2311,SC2312 -- {staged_files}" "$LEFTHOOK_CONFIG"
 }
 
 @test "lefthook-config: shfmt indentation is left to .editorconfig" {
@@ -33,5 +39,4 @@ setup() {
 
 @test "lefthook-config: silent shell tools report successful execution" {
 	grep -q "\[OK\] shellcheck checked matching shell scripts" "$LEFTHOOK_CONFIG"
-	grep -q "\[OK\] shfmt checked/formatted matching shell scripts" "$LEFTHOOK_CONFIG"
 }
