@@ -28,7 +28,9 @@ jobs:
         # renovate: datasource=github-tags depName=DevSecNinja/.github
         uses: DevSecNinja/.github/actions/harden-runner@bf22fcfcb4ef94a359eed55cea4b5ce7f5b98167 # main
 
-      - name: Checkout repository
+      # Credentials stay persisted on purpose: the job pushes the merge to
+      # develop, and it runs only the git commands below, never repo code.
+      - name: Checkout repository # zizmor: ignore[artipacked]
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
