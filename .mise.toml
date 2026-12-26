@@ -4,14 +4,14 @@
 # Global tool versions used in this project
 [tools]
 # Python for validation scripts and tooling
-python = "3.15.2"
+python = "3.15.3"
 
 # Go Task for task runner
 task = "latest"
 
 # Chezmoi for dotfile management
 # renovate: datasource=github-releases depName=twpayne/chezmoi extractVersion=^v(?<version>.+)$
-chezmoi = "2.74.0"
+chezmoi = "2.75.0"
 
 # Bats for bash testing
 bats = "1.14.0"
@@ -21,25 +21,25 @@ lefthook = "latest"
 
 # Shell linting and formatting (used by lefthook hooks and
 # .github/workflows/lint.yml, which needs exact versions; Renovate keeps them current)
-shellcheck = "0.11.0"
-shfmt = "3.14.1"
+shellcheck = "0.12.0"
+shfmt = "3.15.0"
 
 # The other lint tools run by .github/workflows/lint.yml (Renovate keeps them current)
-dprint = "0.64.3"
+dprint = "0.66.3"
 yamlfmt = "0.21.0"
 actionlint = "1.7.12"
 gitleaks = "8.30.1"
-trivy = "0.76.2"
-zizmor = "1.32.0"
+trivy = "0.77.0"
+zizmor = "1.33.1"
 "pipx:yamllint" = "1.38.0"
-"pipx:checkov" = "3.4.3"
+"pipx:checkov" = "3.4.14"
 
 # SOPS and age power the Invoke-SopsOp end-to-end Pester tests
 # (tests/powershell/SopsSecrets.E2E.Tests.ps1), which use a throwaway age key.
 # renovate: datasource=github-releases depName=getsops/sops
 sops = "3.13.3"
 # renovate: datasource=github-releases depName=FiloSottile/age
-age = "1.3.2"
+age = "1.4.0"
 
 # Release tooling: cocogitto drives `cog bump`, git-cliff renders CHANGELOG.md
 # and release notes. See cog.toml, cliff.toml, .github/workflows/release.yml.
@@ -57,7 +57,7 @@ uv = "latest"
 # release is a PyInstaller bundle that mise's github/ubi backends extract
 # incompletely, so pipx is the working install path.
 # renovate: datasource=pypi depName=apm-cli
-"pipx:apm-cli" = "0.35.0"
+"pipx:apm-cli" = "0.40.1"
 
 # Additional tools for development (commented out by default)
 # Uncomment based on your needs
