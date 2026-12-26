@@ -21,7 +21,7 @@ permissions:
 jobs:
   label-sync:
     # renovate: datasource=github-tags depName=DevSecNinja/.github
-    uses: DevSecNinja/.github/.github/workflows/label-sync.yml@e744bc05bb096d6356cc913900ff62482e656046 # main
+    uses: DevSecNinja/.github/.github/workflows/label-sync.yml@3138e81b4a81872b1a019169c415b6bc307be0f0 # main
     permissions:
       contents: read
       issues: write
