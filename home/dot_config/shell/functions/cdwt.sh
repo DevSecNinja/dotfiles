@@ -46,8 +46,13 @@ _cdwt_roots() {
         fi
     fi
     printf '%s\n' "${roots}" | tr ':' '\n' | while IFS= read -r root; do
-        if [ -n "${root}" ] && [ -d "${root}" ]; then
-            printf '%s\n' "${root%/}"
+        [ -n "${root}" ] && [ -d "${root}" ] || continue
+        # Physical path, so the scan and git (which reports physical paths)
+        # agree on symlinked or relative roots. `cd -q` skips zsh chpwd hooks.
+        if [ -n "${ZSH_VERSION:-}" ]; then
+            (builtin cd -q -- "${root}" 2>/dev/null && pwd -P)
+        else
+            (CDPATH='' builtin cd -P -- "${root}" 2>/dev/null && pwd -P)
         fi
     done
 }
@@ -89,14 +94,21 @@ _cdwt_git_entries() {
     fi
 
     # A subshell keeps the shell's job control quiet about the background jobs.
+    # An inherited GIT_DIR (or similar) would override `-C`, so drop them there.
     (
+        unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE CDPATH
         i=0
         for repo in "$@"; do
             i=$((i + 1))
             case "${repo}" in
             /mnt/[a-z]/*)
                 if [ -n "${use_exe}" ]; then
-                    (cd "${repo}" && git.exe worktree list --porcelain) >"${tmp}/${i}" 2>/dev/null &
+                    # git.exe cannot follow gitdirs written by Linux git
+                    # (/mnt/...); fall back to Linux git for those.
+                    {
+                        (cd "${repo}" && git.exe worktree list --porcelain >"${tmp}/${i}" 2>/dev/null) ||
+                            git -C "${repo}" worktree list --porcelain >"${tmp}/${i}" 2>/dev/null
+                    } &
                     continue
                 fi
                 ;;
@@ -136,38 +148,32 @@ _cdwt_git_entries() {
     rm -rf "${tmp}"
 }
 
-# _cdwt_targets <SCAN -> one checkout per git repository to run
-# `git worktree list` in: every repository with linked worktrees, plus a linked
-# worktree for each repository that lives outside the roots (found through
-# the "gitdir: <repo>/.git/worktrees/<name>" line of its .git file).
-_cdwt_targets() {
-    local name branch dir wsl=""
+# _cdwt_orphans <KNOWN, "#scan", SCAN -> one linked worktree per repository that
+# git has not reported yet, i.e. whose repository lives outside the roots. The
+# repository comes from the "gitdir: <repo>/.git/worktrees/<name>" line of the
+# worktree's .git file. Only checkouts missing from KNOWN are read, which is
+# usually none, so the common case costs no extra file reads.
+_cdwt_orphans() {
+    local wsl=""
     _cdwt_is_wsl && wsl=1
-    while IFS="$(printf '\t')" read -r name branch dir; do
-        [ -n "${dir}" ] || continue
-        if [ -d "${dir}/.git/worktrees" ]; then
-            printf 'M\t%s\n' "${dir}"
-        elif [ -f "${dir}/.git" ]; then
-            printf 'L\t%s\n' "${dir}"
-        fi
-    done | awk -F'\t' -v wsl="${wsl}" '
-        $1 == "M" { main[$2 "/.git"] = 1; print $2; next }
-        $1 == "L" { link[++n] = $2 }
-        END {
-            for (i = 1; i <= n; i++) {
-                f = link[i] "/.git"
-                line = ""
-                if ((getline line < f) <= 0) continue
-                close(f)
-                sub(/\r$/, "", line)
-                if (line !~ /^gitdir: /) continue
-                c = substr(line, 9)
-                gsub(/\\/, "/", c)
-                if (c !~ /\/worktrees\/[^\/]+\/?$/) continue
-                sub(/\/worktrees\/[^\/]+\/?$/, "", c)
-                if (wsl && c ~ /^[A-Za-z]:\//) c = "/mnt/" tolower(substr(c, 1, 1)) substr(c, 3)
-                if (!(c in main) && !(c in seen)) { seen[c] = 1; print link[i] }
-            }
+    awk -F'\t' -v wsl="${wsl}" '
+        !scan && $0 == "#scan" { scan = 1; next }
+        !scan { if (NF >= 3) { known[$3] = 1; done[$3 "/.git"] = 1 } next }
+        NF < 3 || ($3 in known) { next }
+        {
+            f = $3 "/.git"
+            line = ""
+            # Fails for a .git directory (a repository without worktrees).
+            if ((getline line < f) <= 0) next
+            close(f)
+            sub(/\r$/, "", line)
+            if (line !~ /^gitdir: /) next
+            c = substr(line, 9)
+            gsub(/\\/, "/", c)
+            if (c !~ /\/worktrees\/[^\/]+\/?$/) next
+            sub(/\/worktrees\/[^\/]+\/?$/, "", c)
+            if (wsl && c ~ /^[A-Za-z]:\//) c = "/mnt/" tolower(substr(c, 1, 1)) substr(c, 3)
+            if (!(c in done)) { done[c] = 1; print $3 }
         }
     '
 }
@@ -175,13 +181,22 @@ _cdwt_targets() {
 # _cdwt_entries SCAN -> git entries merged with the folder scan, one line per
 # path, sorted by name.
 _cdwt_entries() {
-    local scan="${1}" dir
+    local scan="${1}" known name branch dir
+    set --
+    while IFS="$(printf '\t')" read -r name branch dir; do
+        if [ -n "${dir}" ] && [ -d "${dir}/.git/worktrees" ]; then
+            set -- "$@" "${dir}"
+        fi
+    done <<<"${scan}"
+    known="$(_cdwt_git_entries "$@")"
+
     set --
     while IFS= read -r dir; do
         set -- "$@" "${dir}"
-    done < <(printf '%s\n' "${scan}" | _cdwt_targets)
+    done < <(printf '%s\n#scan\n%s\n' "${known}" "${scan}" | _cdwt_orphans)
 
     {
+        printf '%s\n' "${known}"
         _cdwt_git_entries "$@"
         printf '%s\n' "${scan}"
     } | awk -F'\t' 'NF >= 3 && !seen[$3]++' | LC_ALL=C sort -f
@@ -295,7 +310,7 @@ cdwt() {
             echo "Usage: cdwt [NAME]  (install fzf for an interactive picker; see 'cdwt --list')" >&2
             return 1
         fi
-        pick="$(printf '%s\n' "${entries}" | fzf --prompt='worktree> ' --height=20 --no-multi)" || return 1
+        pick="$(printf '%s\n' "${entries}" | fzf -i --prompt='worktree> ' --height=20 --no-multi)" || return 1
         cd "$(printf '%s\n' "${pick}" | cut -f3)" || return 1
         return 0
     fi
@@ -310,7 +325,7 @@ cdwt() {
             return 0
         fi
         if [ "${can_pick}" = true ]; then
-            pick="$(printf '%s\n' "${hits}" | fzf --prompt='worktree> ' --height=20 --no-multi --query="${query}")" || return 1
+            pick="$(printf '%s\n' "${hits}" | fzf -i --prompt='worktree> ' --height=20 --no-multi --query="${query}")" || return 1
             cd "$(printf '%s\n' "${pick}" | cut -f3)" || return 1
             return 0
         fi

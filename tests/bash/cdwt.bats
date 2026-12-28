@@ -1,6 +1,10 @@
 #!/usr/bin/env bats
 # Tests for cdwt (bash/zsh: shell/functions/cdwt.sh, fish: fish/functions/cdwt.fish)
 
+# An inherited GIT_DIR (e.g. from a git hook) would send the fixture commands
+# to another repository.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+
 setup_file() {
 	REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
 	export REPO_ROOT
@@ -118,6 +122,39 @@ cdwt_fish() {
 		_cdwt_completion; echo \"\${first}|\${COMPREPLY[*]}\""
 	[ "$status" -eq 0 ]
 	[ "$output" = "feature-one-long|feature-one-long" ]
+}
+
+@test "cdwt: bash completion does not expand names as shell code" {
+	local evil="${CDWT_BASE}/evil"
+	mkdir -p "${evil}/\$(touch pwned)/.git"
+	run env CDWT_ROOTS="${evil}" bash -c "cd '${CDWT_BASE}'; source '${SH_FN}'; source '${REPO_ROOT}/home/dot_config/shell/completions.d/cdwt.bash'
+		COMP_WORDS=(cdwt ''); COMP_CWORD=1; _cdwt_completion; printf '%s\n' \"\${COMPREPLY[@]}\""
+	rm -rf "${evil}"
+	[ "$status" -eq 0 ]
+	[ ! -e "${CDWT_BASE}/pwned" ]
+	[ "$output" = "\$(touch pwned)" ]
+}
+
+@test "cdwt: ignores an inherited GIT_DIR" {
+	GIT_DIR="${CDWT_BASE}" cdwt_bash feature-one-long
+	[ "$status" -eq 0 ]
+	[ "$output" = "${CDWT_BASE}/worktrees/alpha/folder-one" ]
+
+	GIT_DIR="${CDWT_BASE}" cdwt_fish feature-one-long
+	[ "$status" -eq 0 ]
+	[ "$output" = "${CDWT_BASE}/worktrees/alpha/folder-one" ]
+}
+
+@test "cdwt: a symlinked root does not list a checkout twice" {
+	ln -s "${CDWT_BASE}/projects" "${CDWT_BASE}/projects-link"
+	CDWT_ROOTS="${CDWT_BASE}/projects-link" cdwt_bash alph
+	local bash_status="$status" bash_output="$output"
+	CDWT_ROOTS="${CDWT_BASE}/projects-link" cdwt_fish alph
+	rm -f "${CDWT_BASE}/projects-link"
+	[ "$bash_status" -eq 0 ]
+	[ "$bash_output" = "${CDWT_BASE}/projects/alpha" ]
+	[ "$status" -eq 0 ]
+	[ "$output" = "${CDWT_BASE}/projects/alpha" ]
 }
 
 @test "cdwt: --list shows checkouts with branches and skips non-repos" {

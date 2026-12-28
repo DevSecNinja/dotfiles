@@ -91,7 +91,7 @@ function cdwt --description "cd into a git worktree or repository by branch or f
             echo "Usage: cdwt [NAME]  (install fzf for an interactive picker; see 'cdwt --list')" >&2
             return 1
         end
-        set -l pick (printf '%s\n' $entries | fzf --prompt='worktree> ' --height=20 --no-multi)
+        set -l pick (printf '%s\n' $entries | fzf -i --prompt='worktree> ' --height=20 --no-multi)
         or return 1
         cd (string split \t -- $pick)[3]
         return
@@ -108,7 +108,7 @@ function cdwt --description "cd into a git worktree or repository by branch or f
             return
         end
         if test $can_pick -eq 1
-            set -l pick (printf '%s\n' $hits | fzf --prompt='worktree> ' --height=20 --no-multi --query=$query)
+            set -l pick (printf '%s\n' $hits | fzf -i --prompt='worktree> ' --height=20 --no-multi --query=$query)
             or return 1
             cd (string split \t -- $pick)[3]
             return
@@ -143,7 +143,9 @@ function _cdwt_roots --description "Print the existing cdwt roots, one per line"
     end
     for root in $roots
         if test -n "$root"; and test -d "$root"
-            string replace -r '/+$' '' -- $root
+            # Physical path, so the scan and git (which reports physical
+            # paths) agree on symlinked or relative roots.
+            path resolve -- $root
         end
     end
 end
@@ -176,8 +178,10 @@ function _cdwt_git_entries --description "Query git worktree lists for the given
     end
     set -l tmp (mktemp -d); or return 1
 
-    # Background the git calls in sh so fish's job control stays quiet.
+    # Background the git calls in sh so fish's job control stays quiet. An
+    # inherited GIT_DIR (or similar) would override `-C`, so drop them there.
     command sh -c '
+        unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE CDPATH
         tmp=$1 use_exe=$2
         shift 2
         i=0
@@ -186,7 +190,12 @@ function _cdwt_git_entries --description "Query git worktree lists for the given
             if [ "$use_exe" = 1 ]; then
                 case $repo in
                 /mnt/[a-z]/*)
-                    (cd "$repo" && git.exe worktree list --porcelain) >"$tmp/$i" 2>/dev/null &
+                    # git.exe cannot follow gitdirs written by Linux git
+                    # (/mnt/...); fall back to Linux git for those.
+                    {
+                        (cd "$repo" && git.exe worktree list --porcelain >"$tmp/$i" 2>/dev/null) ||
+                            git -C "$repo" worktree list --porcelain >"$tmp/$i" 2>/dev/null
+                    } &
                     continue
                     ;;
                 esac
@@ -230,43 +239,45 @@ function _cdwt_git_entries --description "Query git worktree lists for the given
 end
 
 function _cdwt_entries --description "Merge git worktree entries with the folder scan"
-    # One git target per repository: every repository with linked worktrees,
-    # plus a linked worktree for each repository outside the roots (found via
-    # the "gitdir: <repo>/.git/worktrees/<name>" line of its .git file).
-    set -l kinds
+    set -l repos
     for line in $argv
         set -l dir (string split \t -- $line)[3]
-        test -n "$dir"; or continue
-        if test -d "$dir/.git/worktrees"
-            set -a kinds "M"\t"$dir"
-        else if test -f "$dir/.git"
-            set -a kinds "L"\t"$dir"
+        if test -n "$dir"; and test -d "$dir/.git/worktrees"
+            set -a repos $dir
         end
     end
+    set -l known (_cdwt_git_entries $repos)
+
+    # One linked worktree per repository git has not reported yet, i.e. whose
+    # repository lives outside the roots (from the "gitdir:
+    # <repo>/.git/worktrees/<name>" line of its .git file). Only checkouts
+    # missing from the git output are read, which is usually none.
     set -l wsl 0
     _cdwt_is_wsl; and set wsl 1
-    set -l repos (printf '%s\n' $kinds | awk -F'\t' -v wsl=$wsl '
-        $1 == "M" { main[$2 "/.git"] = 1; print $2; next }
-        $1 == "L" { link[++n] = $2 }
-        END {
-            for (i = 1; i <= n; i++) {
-                f = link[i] "/.git"
-                line = ""
-                if ((getline line < f) <= 0) continue
-                close(f)
-                sub(/\r$/, "", line)
-                if (line !~ /^gitdir: /) continue
-                c = substr(line, 9)
-                gsub(/\\\\/, "/", c)
-                if (c !~ /\/worktrees\/[^\/]+\/?$/) continue
-                sub(/\/worktrees\/[^\/]+\/?$/, "", c)
-                if (wsl == 1 && c ~ /^[A-Za-z]:\//) c = "/mnt/" tolower(substr(c, 1, 1)) substr(c, 3)
-                if (!(c in main) && !(c in seen)) { seen[c] = 1; print link[i] }
-            }
+    set -l orphans (begin; printf '%s\n' $known; echo '#scan'; printf '%s\n' $argv; end | awk -F'\t' -v wsl=$wsl '
+        !scan && $0 == "#scan" { scan = 1; next }
+        !scan { if (NF >= 3) { known[$3] = 1; done[$3 "/.git"] = 1 } next }
+        NF < 3 || ($3 in known) { next }
+        {
+            f = $3 "/.git"
+            line = ""
+            # Fails for a .git directory (a repository without worktrees).
+            if ((getline line < f) <= 0) next
+            close(f)
+            sub(/\r$/, "", line)
+            if (line !~ /^gitdir: /) next
+            c = substr(line, 9)
+            gsub(/\\\\/, "/", c)
+            if (c !~ /\/worktrees\/[^\/]+\/?$/) next
+            sub(/\/worktrees\/[^\/]+\/?$/, "", c)
+            if (wsl == 1 && c ~ /^[A-Za-z]:\//) c = "/mnt/" tolower(substr(c, 1, 1)) substr(c, 3)
+            if (!(c in done)) { done[c] = 1; print $3 }
         }
     ')
+
     begin
-        _cdwt_git_entries $repos
+        printf '%s\n' $known
+        _cdwt_git_entries $orphans
         printf '%s\n' $argv
     end | awk -F'\t' 'NF >= 3 && !seen[$3]++' | LC_ALL=C sort -f
 end

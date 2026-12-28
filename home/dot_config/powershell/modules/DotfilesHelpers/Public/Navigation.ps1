@@ -10,9 +10,16 @@ function Test-CdwtWindows {
     [System.IO.Path]::DirectorySeparatorChar -eq '\'
 }
 
+function New-CdwtPathSet {
+    # Paths compare case-insensitively on Windows only.
+    $comparer = if (Test-CdwtWindows) { [StringComparer]::OrdinalIgnoreCase } else { [StringComparer]::Ordinal }
+    New-Object 'System.Collections.Generic.HashSet[string]' $comparer
+}
+
 function Get-CdwtRoot {
     # $env:CDWT_ROOTS (PathSeparator-delimited) or <projects> and
-    # <projects>\copilot-worktrees. Missing roots are skipped.
+    # <projects>\copilot-worktrees. Missing roots are skipped; relative roots
+    # resolve against the current PowerShell location.
     $roots = if (-not [string]::IsNullOrWhiteSpace($env:CDWT_ROOTS)) {
         $env:CDWT_ROOTS -split [regex]::Escape([string][System.IO.Path]::PathSeparator)
     }
@@ -23,7 +30,12 @@ function Get-CdwtRoot {
 
     foreach ($root in $roots) {
         $root = "$root".Trim().Trim('"')
-        if ($root -and [System.IO.Directory]::Exists($root)) {
+        if (-not $root) { continue }
+        try {
+            $root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($root)
+        }
+        catch { continue }
+        if ([System.IO.Directory]::Exists($root)) {
             $trimmed = $root.TrimEnd('\', '/')
             if ($trimmed -and -not $trimmed.EndsWith(':')) { $trimmed } else { $root }
         }
@@ -110,6 +122,10 @@ function Get-CdwtGitEntry([string[]]$Repository) {
         $psi.RedirectStandardOutput = $true
         $psi.RedirectStandardError = $true
         $psi.CreateNoWindow = $true
+        # An inherited GIT_DIR (or similar) would override -C.
+        foreach ($name in 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE') {
+            $psi.EnvironmentVariables.Remove($name)
+        }
         try {
             $proc = [System.Diagnostics.Process]::Start($psi)
         }
@@ -138,12 +154,12 @@ function Get-CdwtGitTarget([object[]]$FolderEntry) {
     # repository with linked worktrees, plus a linked worktree for each
     # repository outside the roots (found via the
     # "gitdir: <repo>/.git/worktrees/<name>" line of its .git file).
-    $main = @{}
+    $main = New-CdwtPathSet
     $linked = New-Object System.Collections.Generic.List[string]
     foreach ($entry in $FolderEntry) {
         $gitPath = [System.IO.Path]::Combine($entry.Path, '.git')
         if ([System.IO.Directory]::Exists([System.IO.Path]::Combine($gitPath, 'worktrees'))) {
-            $main[(ConvertTo-CdwtLocalPath $gitPath).TrimEnd('\', '/')] = $true
+            [void]$main.Add((ConvertTo-CdwtLocalPath $gitPath).TrimEnd('\', '/'))
             $entry.Path
         }
         elseif ([System.IO.File]::Exists($gitPath)) {
@@ -157,9 +173,7 @@ function Get-CdwtGitTarget([object[]]$FolderEntry) {
         }
         catch { continue }
         if ($line -notmatch '^gitdir: (.+?)[\\/]worktrees[\\/][^\\/]+[\\/]?$') { continue }
-        $common = (ConvertTo-CdwtLocalPath $Matches[1]).TrimEnd('\', '/')
-        if (-not $main.ContainsKey($common)) {
-            $main[$common] = $true
+        if ($main.Add((ConvertTo-CdwtLocalPath $Matches[1]).TrimEnd('\', '/'))) {
             $dir
         }
     }
@@ -169,13 +183,10 @@ function Merge-CdwtEntry([object[]]$FolderEntry) {
     $repos = @(Get-CdwtGitTarget $FolderEntry)
 
     # git entries first so they win over the branch-less folder entries.
-    $seen = @{}
+    $seen = New-CdwtPathSet
     $merged = foreach ($entry in @(Get-CdwtGitEntry $repos) + @($FolderEntry)) {
         if (-not $entry) { continue }
-        $key = $entry.Path.TrimEnd('\', '/')
-        if ($seen.ContainsKey($key)) { continue }
-        $seen[$key] = $true
-        $entry
+        if ($seen.Add($entry.Path.TrimEnd('\', '/'))) { $entry }
     }
     $merged | Sort-Object Name, Path
 }
@@ -199,7 +210,7 @@ function Test-CdwtCanPick {
 }
 
 function Select-CdwtWithFzf([object[]]$Entry, [string]$Query) {
-    $fzfArgs = @('--prompt=worktree> ', '--height=20', '--no-multi', '--delimiter=\t')
+    $fzfArgs = @('-i', '--prompt=worktree> ', '--height=20', '--no-multi', '--delimiter=\t')
     if ($Query) { $fzfArgs += "--query=$Query" }
     $line = $Entry | ForEach-Object { "{0}`t{1}`t{2}" -f $_.Name, $(if ($_.Branch) { $_.Branch } else { '-' }), $_.Path } |
         fzf @fzfArgs
@@ -221,8 +232,16 @@ function Get-CdwtCompletion([string]$WordToComplete) {
         $script:CdwtNameCache = @($entries | ForEach-Object { $_.Name; if ($_.Branch) { $_.Branch } }) | Sort-Object -Unique
         $script:CdwtNameCacheTime = $now
     }
-    $pattern = [System.Management.Automation.WildcardPattern]::Escape($WordToComplete) + '*'
-    $script:CdwtNameCache | Where-Object { $_ -like $pattern }
+    # The word arrives with any opening quote the user typed.
+    $word = $WordToComplete -replace '^[''"]', '' -replace '[''"]$', ''
+    $pattern = [System.Management.Automation.WildcardPattern]::Escape($word) + '*'
+    foreach ($name in $script:CdwtNameCache) {
+        if ($name -notlike $pattern) { continue }
+        # The completion text is inserted as source: quote anything that is
+        # not a plain word.
+        $text = if ($name -match '^[\w./\\:+-]+$') { $name } else { "'" + ($name -replace "'", "''") + "'" }
+        [System.Management.Automation.CompletionResult]::new($text, $name, 'ParameterValue', $name)
+    }
 }
 
 function Get-ProjectWorktree {
@@ -294,10 +313,7 @@ function Set-LocationWorktree {
                 param($commandName, $parameterName, $wordToComplete, $commandAst, $fakeBoundParameters)
                 $module = Get-Module DotfilesHelpers
                 if (-not $module) { return }
-                & $module { param($w) Get-CdwtCompletion $w } $wordToComplete |
-                    ForEach-Object {
-                        [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
-                    }
+                & $module { param($w) Get-CdwtCompletion $w } $wordToComplete
             })]
         [string]$Name,
 

@@ -315,18 +315,23 @@ off). Names tab-complete in every shell.
 It looks one or two levels deep under these roots, skipping any that don't
 exist. Override them with `CDWT_ROOTS` (`:`-separated, `;` on Windows):
 
-| Platform        | Default roots                                                               |
-| --------------- | --------------------------------------------------------------------------- |
-| Windows         | `Get-ProjectsPath` and its `copilot-worktrees` subfolder                    |
-| WSL             | `/mnt/d/projects`, `/mnt/d/projects/copilot-worktrees`, plus the Linux ones |
-| Linux and macOS | `~/projects`, `~/projects/copilot-worktrees`                                |
+| Platform                     | Default roots                                                               |
+| ---------------------------- | --------------------------------------------------------------------------- |
+| Windows (PowerShell)         | `Get-ProjectsPath` and its `copilot-worktrees` subfolder                    |
+| WSL (bash, zsh, fish)        | `/mnt/d/projects`, `/mnt/d/projects/copilot-worktrees`, plus the Linux ones |
+| Linux and macOS (all shells) | `~/projects`, `~/projects/copilot-worktrees`                                |
+
+Relative roots are resolved against the current directory. bash, zsh and fish
+also resolve symlinked roots, so the same checkout is never listed twice.
 
 A plain folder scan runs first, and an exact folder-name match changes
 directory without running git. Otherwise `git worktree list --porcelain` runs
-in parallel, only for repositories that have linked worktrees. In WSL,
-repositories on `/mnt/<drive>` are queried with `git.exe` when it is on the
-`PATH`, which is roughly ten times faster than Linux git across the Windows
-mount.
+in parallel, once per repository that has linked worktrees (including
+repositories outside the roots whose worktrees are inside them). In WSL, bash,
+zsh and fish query repositories on `/mnt/<drive>` with `git.exe` when it is on
+the `PATH`, which is roughly ten times faster than Linux git across the Windows
+mount. They fall back to Linux git when `git.exe` can't read a worktree.
+PowerShell on Linux or in WSL always uses `git` and the Linux default roots.
 
 ## Windows package caches
 

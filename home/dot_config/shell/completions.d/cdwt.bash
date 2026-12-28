@@ -15,9 +15,14 @@ _cdwt_completion() {
   if [[ ${COMP_CWORD} -eq 1 ]] && declare -F _cdwt_names_refresh >/dev/null; then
     # Refresh in this shell (not a subshell) so the 30s cache persists.
     _cdwt_names_refresh
-    local IFS=$'\n'
-    # shellcheck disable=SC2207
-    COMPREPLY=($(compgen -W "${_CDWT_NAMES_CACHE}" -- "${cur}"))
+    # Filter literally: `compgen -W` would expand $(...) in folder/branch names.
+    local name
+    COMPREPLY=()
+    while IFS= read -r name; do
+      if [[ -n "${name}" && "${name}" == "${cur}"* ]]; then
+        COMPREPLY+=("${name}")
+      fi
+    done <<<"${_CDWT_NAMES_CACHE}"
   fi
 }
 

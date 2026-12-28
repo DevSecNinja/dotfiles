@@ -75,6 +75,14 @@ Describe "Set-LocationUpUp Function" -Tag "Unit" {
         $script:SavedFzf = $env:CDWT_FZF
         $env:CDWT_FZF = '0'
 
+        # An inherited GIT_DIR (e.g. from a git hook) would send the fixture
+        # commands to another repository.
+        $script:SavedGitEnv = @{}
+        foreach ($name in 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE') {
+            $script:SavedGitEnv[$name] = [Environment]::GetEnvironmentVariable($name)
+            Remove-Item -Path "Env:\$name" -ErrorAction SilentlyContinue
+        }
+
         $git = (Get-Command git -CommandType Application | Select-Object -First 1).Source
         function Invoke-TestGit { & $git -c commit.gpgsign=false -c user.name=Test -c user.email=test@example.com @args 2>&1 | Out-Null }
 
@@ -110,6 +118,11 @@ Describe "Set-LocationUpUp Function" -Tag "Unit" {
     AfterAll {
         $env:CDWT_ROOTS = $script:SavedRoots
         $env:CDWT_FZF = $script:SavedFzf
+        foreach ($name in $script:SavedGitEnv.Keys) {
+            if ($null -ne $script:SavedGitEnv[$name]) {
+                Set-Item -Path "Env:\$name" -Value $script:SavedGitEnv[$name]
+            }
+        }
     }
 
     BeforeEach { $script:Before = Get-Location }
@@ -156,7 +169,41 @@ Describe "Set-LocationUpUp Function" -Tag "Unit" {
     It "Should tab-complete folder and branch names" {
         $module = Get-Module DotfilesHelpers
         $names = & $module { param($w) $script:CdwtNameCache = $null; Get-CdwtCompletion $w } 'topic'
-        $names | Should -Be @('topic-x', 'topic-y')
+        $names.CompletionText | Should -Be @('topic-x', 'topic-y')
+    }
+
+    It "Should quote completions that are not plain words, also after an opening quote" {
+        $extra = Join-Path (Split-Path $script:Cdwt.Worktrees -Parent) 'extra'
+        New-Item -ItemType Directory -Path (Join-Path $extra "it's here/.git") -Force | Out-Null
+        $saved = $env:CDWT_ROOTS
+        try {
+            $env:CDWT_ROOTS = $extra
+            $module = Get-Module DotfilesHelpers
+            foreach ($word in "it", "'it") {
+                $result = & $module { param($w) $script:CdwtNameCache = $null; Get-CdwtCompletion $w } $word
+                $result.CompletionText | Should -Be "'it''s here'"
+                $result.ListItemText | Should -Be "it's here"
+            }
+        }
+        finally {
+            $env:CDWT_ROOTS = $saved
+        }
+    }
+
+    It "Should ignore an inherited GIT_DIR and resolve relative roots" {
+        $savedRoots = $env:CDWT_ROOTS
+        $savedGitDir = $env:GIT_DIR
+        try {
+            $env:GIT_DIR = $script:TestRoot.FullName
+            Set-Location (Split-Path $script:Cdwt.Worktrees -Parent)
+            $env:CDWT_ROOTS = 'worktrees'
+            Set-LocationWorktree 'feature-one-long' -ErrorAction Stop
+            (Get-Location).Path | Should -Be $script:Cdwt.FolderOne
+        }
+        finally {
+            $env:CDWT_ROOTS = $savedRoots
+            $env:GIT_DIR = $savedGitDir
+        }
     }
 }
 
