@@ -16,7 +16,7 @@ setup_file() {
 	for repo in alpha beta; do
 		git init -q -b main "${projects}/${repo}"
 		git -C "${projects}/${repo}" -c user.name=Test -c user.email=test@example.com \
-			commit -q --allow-empty -m init
+			-c commit.gpgsign=false commit -q --allow-empty -m init
 	done
 	git -C "${projects}/alpha" worktree add -q -b feature-one-long "${worktrees}/alpha/folder-one"
 	git -C "${projects}/alpha" worktree add -q -b topic-x "${worktrees}/alpha/shared-a"
@@ -99,6 +99,25 @@ cdwt_fish() {
 	cdwt_bash does-not-exist
 	[ "$status" -eq 1 ]
 	[[ "$output" =~ "no worktree or repository matches" ]]
+}
+
+@test "cdwt: resolves branches when the roots hold only linked worktrees" {
+	CDWT_ROOTS="${CDWT_BASE}/worktrees" cdwt_bash feature-one-long
+	[ "$status" -eq 0 ]
+	[ "$output" = "${CDWT_BASE}/worktrees/alpha/folder-one" ]
+
+	CDWT_ROOTS="${CDWT_BASE}/worktrees" cdwt_fish feature-one-long
+	[ "$status" -eq 0 ]
+	[ "$output" = "${CDWT_BASE}/worktrees/alpha/folder-one" ]
+}
+
+@test "cdwt: completion cache survives between bash completions" {
+	run bash -c "source '${SH_FN}'; source '${REPO_ROOT}/home/dot_config/shell/completions.d/cdwt.bash'
+		COMP_WORDS=(cdwt feature-); COMP_CWORD=1; _cdwt_completion; first=\"\${COMPREPLY[*]}\"
+		_cdwt_entries() { echo called >&2; }
+		_cdwt_completion; echo \"\${first}|\${COMPREPLY[*]}\""
+	[ "$status" -eq 0 ]
+	[ "$output" = "feature-one-long|feature-one-long" ]
 }
 
 @test "cdwt: --list shows checkouts with branches and skips non-repos" {

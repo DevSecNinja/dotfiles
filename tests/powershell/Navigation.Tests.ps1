@@ -101,6 +101,7 @@ Describe "Set-LocationUpUp Function" -Tag "Unit" {
             FolderOne = (Join-Path $worktrees 'alpha/folder-one')
             Beta      = (Join-Path $projects 'beta')
             BetaExtra = (Join-Path $worktrees 'beta-extra')
+            Worktrees = $worktrees
         }
         $sep = [System.IO.Path]::PathSeparator
         $env:CDWT_ROOTS = "$projects$sep$worktrees$sep$(Join-Path $base 'missing')"
@@ -132,6 +133,18 @@ Describe "Set-LocationUpUp Function" -Tag "Unit" {
 
     It "Should fail when nothing matches" {
         { Set-LocationWorktree 'does-not-exist' -ErrorAction Stop } | Should -Throw -ExpectedMessage "*no worktree or repository matches*"
+    }
+
+    It "Should resolve branches when the roots hold only linked worktrees" {
+        $saved = $env:CDWT_ROOTS
+        try {
+            $env:CDWT_ROOTS = $script:Cdwt.Worktrees
+            Set-LocationWorktree 'feature-one-long' -ErrorAction Stop
+            (Get-Location).Path | Should -Be $script:Cdwt.FolderOne
+        }
+        finally {
+            $env:CDWT_ROOTS = $saved
+        }
     }
 
     It "Get-ProjectWorktree should list checkouts with branches and skip non-repos" {

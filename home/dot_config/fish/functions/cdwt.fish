@@ -230,13 +230,41 @@ function _cdwt_git_entries --description "Query git worktree lists for the given
 end
 
 function _cdwt_entries --description "Merge git worktree entries with the folder scan"
-    set -l repos
+    # One git target per repository: every repository with linked worktrees,
+    # plus a linked worktree for each repository outside the roots (found via
+    # the "gitdir: <repo>/.git/worktrees/<name>" line of its .git file).
+    set -l kinds
     for line in $argv
         set -l dir (string split \t -- $line)[3]
-        if test -n "$dir"; and test -d "$dir/.git/worktrees"
-            set -a repos $dir
+        test -n "$dir"; or continue
+        if test -d "$dir/.git/worktrees"
+            set -a kinds "M"\t"$dir"
+        else if test -f "$dir/.git"
+            set -a kinds "L"\t"$dir"
         end
     end
+    set -l wsl 0
+    _cdwt_is_wsl; and set wsl 1
+    set -l repos (printf '%s\n' $kinds | awk -F'\t' -v wsl=$wsl '
+        $1 == "M" { main[$2 "/.git"] = 1; print $2; next }
+        $1 == "L" { link[++n] = $2 }
+        END {
+            for (i = 1; i <= n; i++) {
+                f = link[i] "/.git"
+                line = ""
+                if ((getline line < f) <= 0) continue
+                close(f)
+                sub(/\r$/, "", line)
+                if (line !~ /^gitdir: /) continue
+                c = substr(line, 9)
+                gsub(/\\\\/, "/", c)
+                if (c !~ /\/worktrees\/[^\/]+\/?$/) continue
+                sub(/\/worktrees\/[^\/]+\/?$/, "", c)
+                if (wsl == 1 && c ~ /^[A-Za-z]:\//) c = "/mnt/" tolower(substr(c, 1, 1)) substr(c, 3)
+                if (!(c in main) && !(c in seen)) { seen[c] = 1; print link[i] }
+            }
+        }
+    ')
     begin
         _cdwt_git_entries $repos
         printf '%s\n' $argv

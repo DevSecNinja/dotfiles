@@ -133,10 +133,40 @@ function Get-CdwtGitEntry([string[]]$Repository) {
     }
 }
 
-function Merge-CdwtEntry([object[]]$FolderEntry) {
-    $repos = foreach ($entry in $FolderEntry) {
-        if ([System.IO.Directory]::Exists([System.IO.Path]::Combine($entry.Path, '.git', 'worktrees'))) { $entry.Path }
+function Get-CdwtGitTarget([object[]]$FolderEntry) {
+    # One checkout per git repository to run `git worktree list` in: every
+    # repository with linked worktrees, plus a linked worktree for each
+    # repository outside the roots (found via the
+    # "gitdir: <repo>/.git/worktrees/<name>" line of its .git file).
+    $main = @{}
+    $linked = New-Object System.Collections.Generic.List[string]
+    foreach ($entry in $FolderEntry) {
+        $gitPath = [System.IO.Path]::Combine($entry.Path, '.git')
+        if ([System.IO.Directory]::Exists([System.IO.Path]::Combine($gitPath, 'worktrees'))) {
+            $main[(ConvertTo-CdwtLocalPath $gitPath).TrimEnd('\', '/')] = $true
+            $entry.Path
+        }
+        elseif ([System.IO.File]::Exists($gitPath)) {
+            $linked.Add($entry.Path)
+        }
     }
+
+    foreach ($dir in $linked) {
+        try {
+            $line = [System.IO.File]::ReadAllLines([System.IO.Path]::Combine($dir, '.git'))[0]
+        }
+        catch { continue }
+        if ($line -notmatch '^gitdir: (.+?)[\\/]worktrees[\\/][^\\/]+[\\/]?$') { continue }
+        $common = (ConvertTo-CdwtLocalPath $Matches[1]).TrimEnd('\', '/')
+        if (-not $main.ContainsKey($common)) {
+            $main[$common] = $true
+            $dir
+        }
+    }
+}
+
+function Merge-CdwtEntry([object[]]$FolderEntry) {
+    $repos = @(Get-CdwtGitTarget $FolderEntry)
 
     # git entries first so they win over the branch-less folder entries.
     $seen = @{}

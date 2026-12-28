@@ -136,16 +136,50 @@ _cdwt_git_entries() {
     rm -rf "${tmp}"
 }
 
+# _cdwt_targets <SCAN -> one checkout per git repository to run
+# `git worktree list` in: every repository with linked worktrees, plus a linked
+# worktree for each repository that lives outside the roots (found through
+# the "gitdir: <repo>/.git/worktrees/<name>" line of its .git file).
+_cdwt_targets() {
+    local name branch dir wsl=""
+    _cdwt_is_wsl && wsl=1
+    while IFS="$(printf '\t')" read -r name branch dir; do
+        [ -n "${dir}" ] || continue
+        if [ -d "${dir}/.git/worktrees" ]; then
+            printf 'M\t%s\n' "${dir}"
+        elif [ -f "${dir}/.git" ]; then
+            printf 'L\t%s\n' "${dir}"
+        fi
+    done | awk -F'\t' -v wsl="${wsl}" '
+        $1 == "M" { main[$2 "/.git"] = 1; print $2; next }
+        $1 == "L" { link[++n] = $2 }
+        END {
+            for (i = 1; i <= n; i++) {
+                f = link[i] "/.git"
+                line = ""
+                if ((getline line < f) <= 0) continue
+                close(f)
+                sub(/\r$/, "", line)
+                if (line !~ /^gitdir: /) continue
+                c = substr(line, 9)
+                gsub(/\\/, "/", c)
+                if (c !~ /\/worktrees\/[^\/]+\/?$/) continue
+                sub(/\/worktrees\/[^\/]+\/?$/, "", c)
+                if (wsl && c ~ /^[A-Za-z]:\//) c = "/mnt/" tolower(substr(c, 1, 1)) substr(c, 3)
+                if (!(c in main) && !(c in seen)) { seen[c] = 1; print link[i] }
+            }
+        }
+    '
+}
+
 # _cdwt_entries SCAN -> git entries merged with the folder scan, one line per
 # path, sorted by name.
 _cdwt_entries() {
-    local scan="${1}" name branch dir
+    local scan="${1}" dir
     set --
-    while IFS="$(printf '\t')" read -r name branch dir; do
-        if [ -n "${dir}" ] && [ -d "${dir}/.git/worktrees" ]; then
-            set -- "$@" "${dir}"
-        fi
-    done <<<"${scan}"
+    while IFS= read -r dir; do
+        set -- "$@" "${dir}"
+    done < <(printf '%s\n' "${scan}" | _cdwt_targets)
 
     {
         _cdwt_git_entries "$@"
@@ -172,13 +206,18 @@ _cdwt_format() {
     awk -F'\t' '{ printf "%-36s %-44s %s\n", $1, $2, $3 }'
 }
 
-# _cdwt_names -> folder and branch names for tab completion. Cached for 30s
-# so repeated <Tab> presses stay instant.
-_cdwt_names() {
+# _cdwt_names_refresh -> fill _CDWT_NAMES_CACHE with folder and branch names
+# for tab completion, at most every 30s. Call it directly (not in a command
+# substitution) so the cache survives between <Tab> presses.
+_cdwt_names_refresh() {
     if [ -z "${_CDWT_NAMES_CACHE:-}" ] || [ $((SECONDS - ${_CDWT_NAMES_TIME:-0})) -ge 30 ]; then
         _CDWT_NAMES_CACHE="$(_cdwt_entries "$(_cdwt_scan)" | awk -F'\t' '{ print $1; if ($2 != "-") print $2 }' | sort -u)"
         _CDWT_NAMES_TIME="${SECONDS}"
     fi
+}
+
+_cdwt_names() {
+    _cdwt_names_refresh
     printf '%s\n' "${_CDWT_NAMES_CACHE}"
 }
 

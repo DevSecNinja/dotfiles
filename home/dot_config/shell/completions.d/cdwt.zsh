@@ -8,8 +8,10 @@ _cdwt() {
 	if ((CURRENT == 2)); then
 		if [[ ${words[CURRENT]} == -* ]]; then
 			compadd -- --list --help
-		elif ((${+functions[_cdwt_names]})); then
-			names=("${(@f)$(_cdwt_names)}")
+		elif ((${+functions[_cdwt_names_refresh]})); then
+			# Refresh in this shell (not a subshell) so the 30s cache persists.
+			_cdwt_names_refresh
+			names=("${(@f)_CDWT_NAMES_CACHE}")
 			_describe -t worktrees 'worktree or branch' names
 		fi
 	fi

@@ -348,6 +348,7 @@ Describe "DotfilesHelpers Module" {
             'Get-CdwtRoot'
             'Test-CdwtCheckout'
             'Get-CdwtFolderEntry'
+            'Get-CdwtGitTarget'
             'ConvertTo-CdwtLocalPath'
             'ConvertFrom-CdwtPorcelain'
             'Get-CdwtGitEntry'

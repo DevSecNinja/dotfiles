@@ -12,10 +12,12 @@ _cdwt_completion() {
     return 0
   fi
 
-  if [[ ${COMP_CWORD} -eq 1 ]] && declare -F _cdwt_names >/dev/null; then
+  if [[ ${COMP_CWORD} -eq 1 ]] && declare -F _cdwt_names_refresh >/dev/null; then
+    # Refresh in this shell (not a subshell) so the 30s cache persists.
+    _cdwt_names_refresh
     local IFS=$'\n'
     # shellcheck disable=SC2207
-    COMPREPLY=($(compgen -W "$(_cdwt_names)" -- "${cur}"))
+    COMPREPLY=($(compgen -W "${_CDWT_NAMES_CACHE}" -- "${cur}"))
   fi
 }
 
