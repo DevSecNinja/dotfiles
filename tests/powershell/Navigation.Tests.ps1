@@ -69,6 +69,143 @@ Describe "Set-LocationUpUp Function" -Tag "Unit" {
         }
     }
 }
+Describe "Set-LocationWorktree (cdwt)" -Tag "Unit" {
+    BeforeAll {
+        $script:SavedRoots = $env:CDWT_ROOTS
+        $script:SavedFzf = $env:CDWT_FZF
+        $env:CDWT_FZF = '0'
+
+        # An inherited GIT_DIR (e.g. from a git hook) would send the fixture
+        # commands to another repository.
+        $script:SavedGitEnv = @{}
+        foreach ($name in 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE') {
+            $script:SavedGitEnv[$name] = [Environment]::GetEnvironmentVariable($name)
+            Remove-Item -Path "Env:\$name" -ErrorAction SilentlyContinue
+        }
+
+        $git = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+        function Invoke-TestGit { & $git -c commit.gpgsign=false -c user.name=Test -c user.email=test@example.com @args 2>&1 | Out-Null }
+
+        $base = Join-Path $script:TestRoot.FullName 'cdwt'
+        $projects = Join-Path $base 'projects'
+        New-Item -ItemType Directory -Path (Join-Path $projects 'alpha'), (Join-Path $projects 'beta'), (Join-Path $projects 'notarepo') -Force | Out-Null
+        foreach ($repo in 'alpha', 'beta') {
+            Invoke-TestGit init -q -b main (Join-Path $projects $repo)
+            Invoke-TestGit -C (Join-Path $projects $repo) commit -q --allow-empty -m init
+        }
+
+        # Derive the roots from git's own view of the repo so short (8.3) temp
+        # paths on CI cannot make the folder scan and git disagree.
+        $projects = Split-Path (& $git -C (Join-Path $projects 'alpha') rev-parse --show-toplevel).Replace('/', [System.IO.Path]::DirectorySeparatorChar) -Parent
+        $base = Split-Path $projects -Parent
+        $worktrees = Join-Path $base 'worktrees'
+        $alpha = Join-Path $projects 'alpha'
+        Invoke-TestGit -C $alpha worktree add -q -b feature-one-long (Join-Path $worktrees 'alpha/folder-one')
+        Invoke-TestGit -C $alpha worktree add -q -b topic-x (Join-Path $worktrees 'alpha/shared-a')
+        Invoke-TestGit -C $alpha worktree add -q -b topic-y (Join-Path $worktrees 'alpha/shared-b')
+        Invoke-TestGit -C (Join-Path $projects 'beta') worktree add -q -b beta-extra (Join-Path $worktrees 'beta-extra')
+
+        $script:Cdwt = @{
+            FolderOne = (Join-Path $worktrees 'alpha/folder-one')
+            Beta      = (Join-Path $projects 'beta')
+            BetaExtra = (Join-Path $worktrees 'beta-extra')
+            Worktrees = $worktrees
+        }
+        $sep = [System.IO.Path]::PathSeparator
+        $env:CDWT_ROOTS = "$projects$sep$worktrees$sep$(Join-Path $base 'missing')"
+    }
+
+    AfterAll {
+        $env:CDWT_ROOTS = $script:SavedRoots
+        $env:CDWT_FZF = $script:SavedFzf
+        foreach ($name in $script:SavedGitEnv.Keys) {
+            if ($null -ne $script:SavedGitEnv[$name]) {
+                Set-Item -Path "Env:\$name" -Value $script:SavedGitEnv[$name]
+            }
+        }
+    }
+
+    BeforeEach { $script:Before = Get-Location }
+    AfterEach { Set-Location $script:Before }
+
+    It "Should resolve <Case>" -ForEach @(
+        @{ Case = 'an exact folder name'; Query = 'folder-one'; Target = 'FolderOne' }
+        @{ Case = 'an exact branch name whose folder differs'; Query = 'feature-one-long'; Target = 'FolderOne' }
+        @{ Case = 'a unique branch prefix'; Query = 'FEATURE-one'; Target = 'FolderOne' }
+        @{ Case = 'a unique substring'; Query = 'one-lo'; Target = 'FolderOne' }
+        @{ Case = 'an exact match over a prefix match'; Query = 'beta'; Target = 'Beta' }
+    ) {
+        Set-LocationWorktree $Query -ErrorAction Stop
+        (Get-Location).Path | Should -Be $script:Cdwt[$Target]
+    }
+
+    It "Should list the candidates and stay put when several checkouts match" {
+        { Set-LocationWorktree 'topic' -ErrorAction Stop } | Should -Throw -ExpectedMessage "*matches 2 checkouts*shared-a*shared-b*"
+        (Get-Location).Path | Should -Be $script:Before.Path
+    }
+
+    It "Should fail when nothing matches" {
+        { Set-LocationWorktree 'does-not-exist' -ErrorAction Stop } | Should -Throw -ExpectedMessage "*no worktree or repository matches*"
+    }
+
+    It "Should resolve branches when the roots hold only linked worktrees" {
+        $saved = $env:CDWT_ROOTS
+        try {
+            $env:CDWT_ROOTS = $script:Cdwt.Worktrees
+            Set-LocationWorktree 'feature-one-long' -ErrorAction Stop
+            (Get-Location).Path | Should -Be $script:Cdwt.FolderOne
+        }
+        finally {
+            $env:CDWT_ROOTS = $saved
+        }
+    }
+
+    It "Get-ProjectWorktree should list checkouts with branches and skip non-repos" {
+        $entries = Get-ProjectWorktree
+        $entries.Name | Should -Be @('alpha', 'beta', 'beta-extra', 'folder-one', 'shared-a', 'shared-b')
+        ($entries | Where-Object Name -EQ 'folder-one').Branch | Should -Be 'feature-one-long'
+    }
+
+    It "Should tab-complete folder and branch names" {
+        $module = Get-Module DotfilesHelpers
+        $names = & $module { param($w) $script:CdwtNameCache = $null; Get-CdwtCompletion $w } 'topic'
+        $names.CompletionText | Should -Be @('topic-x', 'topic-y')
+    }
+
+    It "Should quote completions that are not plain words, also after an opening quote" {
+        $extra = Join-Path (Split-Path $script:Cdwt.Worktrees -Parent) 'extra'
+        New-Item -ItemType Directory -Path (Join-Path $extra "it's here/.git") -Force | Out-Null
+        $saved = $env:CDWT_ROOTS
+        try {
+            $env:CDWT_ROOTS = $extra
+            $module = Get-Module DotfilesHelpers
+            foreach ($word in "it", "'it") {
+                $result = & $module { param($w) $script:CdwtNameCache = $null; Get-CdwtCompletion $w } $word
+                $result.CompletionText | Should -Be "'it''s here'"
+                $result.ListItemText | Should -Be "it's here"
+            }
+        }
+        finally {
+            $env:CDWT_ROOTS = $saved
+        }
+    }
+
+    It "Should ignore an inherited GIT_DIR and resolve relative roots" {
+        $savedRoots = $env:CDWT_ROOTS
+        $savedGitDir = $env:GIT_DIR
+        try {
+            $env:GIT_DIR = $script:TestRoot.FullName
+            Set-Location (Split-Path $script:Cdwt.Worktrees -Parent)
+            $env:CDWT_ROOTS = 'worktrees'
+            Set-LocationWorktree 'feature-one-long' -ErrorAction Stop
+            (Get-Location).Path | Should -Be $script:Cdwt.FolderOne
+        }
+        finally {
+            $env:CDWT_ROOTS = $savedRoots
+            $env:GIT_DIR = $savedGitDir
+        }
+    }
+}
 
 # SIG # Begin signature block
 # MIIfEQYJKoZIhvcNAQcCoIIfAjCCHv4CAQExDzANBglghkgBZQMEAgEFADB5Bgor

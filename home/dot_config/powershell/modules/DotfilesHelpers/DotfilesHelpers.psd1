@@ -14,6 +14,8 @@
         # Navigation
         'Set-LocationUp'
         'Set-LocationUpUp'
+        'Set-LocationWorktree'
+        'Get-ProjectWorktree'
 
         # Dev Drive / projects folder
         'Test-DevDriveSupported'

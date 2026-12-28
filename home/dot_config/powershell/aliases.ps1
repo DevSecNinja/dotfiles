@@ -4,6 +4,7 @@
 # Navigation
 Set-Alias -Name .. -Value Set-LocationUp
 Set-Alias -Name ... -Value Set-LocationUpUp
+Set-Alias -Name cdwt -Value Set-LocationWorktree
 
 # List files (Unix-like)
 function ll { Get-ChildItem -Force @args }
