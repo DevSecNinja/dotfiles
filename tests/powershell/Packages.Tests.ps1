@@ -598,7 +598,7 @@ Describe "Package Consistency" {
 
 Describe "WSL Configuration" {
     BeforeAll {
-        $script:WSLConfigPath = Join-Path $script:RepoRoot "home\dot_wslconfig"
+        $script:WSLConfigPath = Join-Path $script:RepoRoot "home\dot_wslconfig.tmpl"
         $script:WSLInstallScriptPath = Join-Path $script:RepoRoot "home\.chezmoiscripts\windows\run_once_install-wsl.ps1"
     }
 
