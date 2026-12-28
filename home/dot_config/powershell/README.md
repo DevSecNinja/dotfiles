@@ -10,7 +10,9 @@ This directory contains PowerShell profile configuration managed by chezmoi.
   - `DotfilesHelpers.psd1` - Module manifest with exported function declarations (enables lazy loading)
   - `DotfilesHelpers.psm1` - Module loader that dot-sources public function files
   - `Public/` - Individual function files grouped by category:
-    - `Navigation.ps1` - Directory navigation helpers
+    - `Navigation.ps1` - Directory navigation helpers (`..`, `...`, and `cdwt`
+      to jump to a git worktree by branch or folder name; see
+      [docs/customization.md](../../../docs/customization.md#jump-to-a-worktree-cdwt))
     - `SystemUtilities.ps1` - System utility functions (which, touch, mkcd)
     - `ChezmoiUtilities.ps1` - Chezmoi management functions
     - `WingetUtilities.ps1` - Winget upgrade automation
