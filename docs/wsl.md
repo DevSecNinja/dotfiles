@@ -117,6 +117,19 @@ If a tool still opens a terminal browser it is probably remembering its own
 setting — `gh`, for example, has `gh config set browser`. Clear it with
 `gh config set browser ""` and let `$BROWSER` win.
 
+## VM size (`.wslconfig`)
+
+`home/dot_wslconfig.tmpl` renders `%USERPROFILE%\.wslconfig`. Most machines
+get a 4 GB VM with sparse VHDs. Hosts listed in `$sharedWslHosts` at the top
+of the template, which run several agents on one distro plus the podman
+machine, get 12 GB, 8 processors, 8 GB swap and gradual memory reclaim. Their
+swap file moves to `D:\WSL\swap.vhdx` only when that folder exists, so a host
+without a D: drive keeps WSL's default location.
+
+To give another machine the larger profile, add its hostname to that list
+rather than editing the live file, or `chezmoi update` will offer to revert
+it. Run `wsl --shutdown` afterwards for the change to take effect.
+
 ## What does _not_ work in WSL
 
 1Password **shell plugins** (`op plugin run`) are unsupported under WSL, so the

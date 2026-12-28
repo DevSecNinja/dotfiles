@@ -1,0 +1,33 @@
+{{- /* Hosts that run several agents on Debian WSL plus the podman machine get  */ -}}
+{{- /* a larger VM; every other machine keeps the 4 GB default. Matched on the  */ -}}
+{{- /* hostname, like the SV/SVL server prefixes in .chezmoi.yaml.tmpl.         */ -}}
+{{- $sharedWslHosts := list "WSWPRIV01" -}}
+{{- $sharedWsl := has (upper .chezmoi.hostname) $sharedWslHosts -}}
+# WSL 2 Configuration
+# https://learn.microsoft.com/en-us/windows/wsl/wsl-config
+{{- if $sharedWsl }}
+# 2026-12-13: raised from 4GB; several agents share Debian + podman-machine (backup: .wslconfig.bak-20261213)
+
+[wsl2]
+memory=12GB
+processors=8
+swap=8GB
+{{- /* Only move swap off C: where D:\WSL exists, so a host without a D: drive */}}
+{{- /* falls back to WSL's default swap location.                              */}}
+{{- if stat "D:/WSL" }}
+swapFile=D:\\WSL\\swap.vhdx
+{{- end }}
+
+[experimental]
+autoMemoryReclaim=gradual
+sparseVhd=true
+{{- else }}
+
+[wsl2]
+# Limits VM memory to use no more than 4 GB, this can be set as whole numbers using GB or MB
+memory=4GB
+
+[experimental]
+# Sparse VHD enables automatic disk space clean up
+sparseVhd=true
+{{- end }}
