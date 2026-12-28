@@ -28,6 +28,7 @@ These files provide completions for tools not installed via Homebrew or when Hom
 - **chezmoi.bash** / **chezmoi.zsh** - Fallback for non-Homebrew chezmoi installations
 - **docker.bash** / **docker.zsh** - Docker completions (not provided by Homebrew)
 - **gh.bash** / **gh.zsh** - Fallback for non-Homebrew gh installations
+- **cdwt.bash** / **cdwt.zsh** - Worktree and branch names for the `cdwt` function
 
 **Note**: When tools are installed via Homebrew (gh, chezmoi, git, etc.), their completions are automatically provided by Homebrew and don't need dynamic generation.
 

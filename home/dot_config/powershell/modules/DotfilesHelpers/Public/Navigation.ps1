@@ -3,6 +3,376 @@
 function Set-LocationUp { Set-Location .. }
 function Set-LocationUpUp { Set-Location ..\.. }
 
+# --- cdwt: jump to a git worktree by branch or folder name -------------------
+# Entries are objects with Name (folder), Branch ('' when detached) and Path.
+
+function Test-CdwtWindows {
+    [System.IO.Path]::DirectorySeparatorChar -eq '\'
+}
+
+function New-CdwtPathSet {
+    # Paths compare case-insensitively on Windows only.
+    $comparer = if (Test-CdwtWindows) { [StringComparer]::OrdinalIgnoreCase } else { [StringComparer]::Ordinal }
+    New-Object 'System.Collections.Generic.HashSet[string]' $comparer
+}
+
+function Get-CdwtRoot {
+    # $env:CDWT_ROOTS (PathSeparator-delimited) or <projects> and
+    # <projects>\copilot-worktrees. Missing roots are skipped; relative roots
+    # resolve against the current PowerShell location.
+    $roots = if (-not [string]::IsNullOrWhiteSpace($env:CDWT_ROOTS)) {
+        $env:CDWT_ROOTS -split [regex]::Escape([string][System.IO.Path]::PathSeparator)
+    }
+    else {
+        $projects = Get-ProjectsPath
+        @($projects, (Join-Path $projects 'copilot-worktrees'))
+    }
+
+    foreach ($root in $roots) {
+        $root = "$root".Trim().Trim('"')
+        if (-not $root) { continue }
+        try {
+            $root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($root)
+        }
+        catch { continue }
+        if ([System.IO.Directory]::Exists($root)) {
+            $trimmed = $root.TrimEnd('\', '/')
+            if ($trimmed -and -not $trimmed.EndsWith(':')) { $trimmed } else { $root }
+        }
+    }
+}
+
+function Test-CdwtCheckout([string]$Path) {
+    $git = [System.IO.Path]::Combine($Path, '.git')
+    [System.IO.Directory]::Exists($git) -or [System.IO.File]::Exists($git)
+}
+
+function Get-CdwtFolderEntry {
+    # Checkouts one or two levels below each root (folders with a .git entry).
+    # Never descends into a checkout, so it stays a cheap directory listing.
+    foreach ($root in Get-CdwtRoot) {
+        foreach ($dir in [System.IO.Directory]::GetDirectories($root)) {
+            if (Test-CdwtCheckout $dir) {
+                [pscustomobject]@{ Name = [System.IO.Path]::GetFileName($dir); Branch = ''; Path = $dir }
+                continue
+            }
+            try { $subs = [System.IO.Directory]::GetDirectories($dir) } catch { continue }
+            foreach ($sub in $subs) {
+                if (Test-CdwtCheckout $sub) {
+                    [pscustomobject]@{ Name = [System.IO.Path]::GetFileName($sub); Branch = ''; Path = $sub }
+                }
+            }
+        }
+    }
+}
+
+function ConvertTo-CdwtLocalPath([string]$Path) {
+    # git records worktree paths as created: D:/x from Windows, /mnt/d/x from WSL.
+    if (Test-CdwtWindows) {
+        if ($Path -match '^/mnt/([a-zA-Z])(/.*)?$') {
+            $Path = '{0}:{1}' -f $Matches[1].ToUpperInvariant(), $(if ($Matches[2]) { $Matches[2] } else { '/' })
+        }
+        return $Path.Replace('/', '\')
+    }
+    if ($Path -match '^([A-Za-z]):[\\/](.*)$' -and [System.IO.Directory]::Exists('/mnt')) {
+        return '/mnt/{0}/{1}' -f $Matches[1].ToLowerInvariant(), $Matches[2].Replace('\', '/')
+    }
+    $Path
+}
+
+function ConvertFrom-CdwtPorcelain([string]$Text) {
+    $path = $null
+    $branch = ''
+    $bare = $false
+    foreach ($line in (($Text -replace "`r", '') -split "`n") + '') {
+        if ($line -like 'worktree *') {
+            $path = ConvertTo-CdwtLocalPath $line.Substring(9)
+        }
+        elseif ($line -like 'branch *') {
+            $branch = $line.Substring(7) -replace '^refs/heads/', ''
+        }
+        elseif ($line -eq 'bare') {
+            $bare = $true
+        }
+        elseif ($line -eq '') {
+            if ($path -and -not $bare -and [System.IO.Directory]::Exists($path)) {
+                $name = [System.IO.Path]::GetFileName($path.TrimEnd('\', '/'))
+                [pscustomobject]@{ Name = $name; Branch = $branch; Path = $path }
+            }
+            $path = $null
+            $branch = ''
+            $bare = $false
+        }
+    }
+}
+
+function Get-CdwtGitEntry([string[]]$Repository) {
+    # Runs `git worktree list --porcelain` for every repository at once:
+    # starting the processes first and collecting afterwards keeps the total
+    # close to the slowest single call instead of the sum of all of them.
+    if (-not $Repository) { return }
+    $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $git) { return }
+
+    $jobs = foreach ($repo in $Repository) {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $git.Source
+        $psi.Arguments = '-C "{0}" worktree list --porcelain' -f $repo
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.CreateNoWindow = $true
+        # An inherited GIT_DIR (or similar) would override -C.
+        foreach ($name in 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE') {
+            $psi.EnvironmentVariables.Remove($name)
+        }
+        try {
+            $proc = [System.Diagnostics.Process]::Start($psi)
+        }
+        catch {
+            Write-Verbose "cdwt: failed to run git in '$repo': $($_.Exception.Message)"
+            continue
+        }
+        [pscustomobject]@{
+            Process = $proc
+            Output  = $proc.StandardOutput.ReadToEndAsync()
+            Error   = $proc.StandardError.ReadToEndAsync()
+        }
+    }
+
+    foreach ($job in $jobs) {
+        $text = $job.Output.GetAwaiter().GetResult()
+        $null = $job.Error.GetAwaiter().GetResult()
+        $job.Process.WaitForExit()
+        $job.Process.Dispose()
+        ConvertFrom-CdwtPorcelain $text
+    }
+}
+
+function Get-CdwtGitTarget([object[]]$FolderEntry) {
+    # One checkout per git repository to run `git worktree list` in: every
+    # repository with linked worktrees, plus a linked worktree for each
+    # repository outside the roots (found via the
+    # "gitdir: <repo>/.git/worktrees/<name>" line of its .git file).
+    $main = New-CdwtPathSet
+    $linked = New-Object System.Collections.Generic.List[string]
+    foreach ($entry in $FolderEntry) {
+        $gitPath = [System.IO.Path]::Combine($entry.Path, '.git')
+        if ([System.IO.Directory]::Exists([System.IO.Path]::Combine($gitPath, 'worktrees'))) {
+            [void]$main.Add((ConvertTo-CdwtLocalPath $gitPath).TrimEnd('\', '/'))
+            $entry.Path
+        }
+        elseif ([System.IO.File]::Exists($gitPath)) {
+            $linked.Add($entry.Path)
+        }
+    }
+
+    foreach ($dir in $linked) {
+        try {
+            $line = [System.IO.File]::ReadAllLines([System.IO.Path]::Combine($dir, '.git'))[0]
+        }
+        catch { continue }
+        if ($line -notmatch '^gitdir: (.+?)[\\/]worktrees[\\/][^\\/]+[\\/]?$') { continue }
+        if ($main.Add((ConvertTo-CdwtLocalPath $Matches[1]).TrimEnd('\', '/'))) {
+            $dir
+        }
+    }
+}
+
+function Merge-CdwtEntry([object[]]$FolderEntry) {
+    $repos = @(Get-CdwtGitTarget $FolderEntry)
+
+    # git entries first so they win over the branch-less folder entries.
+    $seen = New-CdwtPathSet
+    $merged = foreach ($entry in @(Get-CdwtGitEntry $repos) + @($FolderEntry)) {
+        if (-not $entry) { continue }
+        if ($seen.Add($entry.Path.TrimEnd('\', '/'))) { $entry }
+    }
+    $merged | Sort-Object Name, Path
+}
+
+function Select-CdwtMatch([object[]]$Entry, [string]$Query, [string]$Level) {
+    foreach ($e in $Entry) {
+        $hit = switch ($Level) {
+            'Exact' { $e.Name -eq $Query -or ($e.Branch -and $e.Branch -eq $Query) }
+            'Prefix' { $e.Name.StartsWith($Query, [System.StringComparison]::OrdinalIgnoreCase) -or ($e.Branch -and $e.Branch.StartsWith($Query, [System.StringComparison]::OrdinalIgnoreCase)) }
+            default { $e.Name.IndexOf($Query, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -or ($e.Branch -and $e.Branch.IndexOf($Query, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) }
+        }
+        if ($hit) { $e }
+    }
+}
+
+function Test-CdwtCanPick {
+    $env:CDWT_FZF -ne '0' -and
+    -not [Console]::IsInputRedirected -and
+    -not [Console]::IsOutputRedirected -and
+    [bool](Get-Command fzf -CommandType Application -ErrorAction SilentlyContinue)
+}
+
+function Select-CdwtWithFzf([object[]]$Entry, [string]$Query) {
+    $fzfArgs = @('-i', '--prompt=worktree> ', '--height=20', '--no-multi', '--delimiter=\t')
+    if ($Query) { $fzfArgs += "--query=$Query" }
+    $line = $Entry | ForEach-Object { "{0}`t{1}`t{2}" -f $_.Name, $(if ($_.Branch) { $_.Branch } else { '-' }), $_.Path } |
+        fzf @fzfArgs
+    if ($line) { ($line -split "`t")[2] }
+}
+
+function Format-CdwtEntry([object[]]$Entry) {
+    ($Entry | ForEach-Object {
+            '{0,-36} {1,-44} {2}' -f $_.Name, $(if ($_.Branch) { $_.Branch } else { '-' }), $_.Path
+        }) -join [Environment]::NewLine
+}
+
+function Get-CdwtCompletion([string]$WordToComplete) {
+    # Folder and branch names, cached for 30 seconds so repeated Tab presses
+    # don't rerun git.
+    $now = [DateTime]::UtcNow
+    if (-not $script:CdwtNameCache -or ($now - $script:CdwtNameCacheTime).TotalSeconds -ge 30) {
+        $entries = Merge-CdwtEntry @(Get-CdwtFolderEntry)
+        $script:CdwtNameCache = @($entries | ForEach-Object { $_.Name; if ($_.Branch) { $_.Branch } }) | Sort-Object -Unique
+        $script:CdwtNameCacheTime = $now
+    }
+    # The word arrives with any opening quote the user typed.
+    $word = $WordToComplete -replace '^[''"]', '' -replace '[''"]$', ''
+    $pattern = [System.Management.Automation.WildcardPattern]::Escape($word) + '*'
+    foreach ($name in $script:CdwtNameCache) {
+        if ($name -notlike $pattern) { continue }
+        # The completion text is inserted as source: quote anything that is
+        # not a plain word.
+        $text = if ($name -match '^[\w./\\:+-]+$') { $name } else { "'" + ($name -replace "'", "''") + "'" }
+        [System.Management.Automation.CompletionResult]::new($text, $name, 'ParameterValue', $name)
+    }
+}
+
+function Get-ProjectWorktree {
+    <#
+    .SYNOPSIS
+        Lists the git checkouts (repositories and worktrees) that cdwt knows.
+    .DESCRIPTION
+        Scans the cdwt roots one or two levels deep for folders with a .git
+        entry and adds the branch of every linked worktree from
+        `git worktree list --porcelain`. Roots come from $env:CDWT_ROOTS
+        (separated by [IO.Path]::PathSeparator) or default to Get-ProjectsPath
+        and its copilot-worktrees subfolder; missing roots are skipped.
+    .PARAMETER Name
+        Optional filter: only entries whose folder or branch contains it.
+    .EXAMPLE
+        Get-ProjectWorktree openclaw
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Position = 0)]
+        [string]$Name
+    )
+
+    $entries = Merge-CdwtEntry @(Get-CdwtFolderEntry)
+    if ($Name) {
+        Select-CdwtMatch $entries $Name 'Substring'
+    }
+    else {
+        $entries
+    }
+}
+
+function Set-LocationWorktree {
+    <#
+    .SYNOPSIS
+        cd into a git worktree or repository by branch or folder name (cdwt).
+    .DESCRIPTION
+        Resolves Name against both the folder name and the checked-out branch,
+        so a worktree whose folder differs from its branch can be reached by
+        either. Matching is case-insensitive: an exact folder or branch match
+        wins, then a unique prefix, then a unique substring.
+
+        A plain folder scan runs first and an exact folder-name match changes
+        directory without running git. Otherwise `git worktree list
+        --porcelain` runs in parallel, only for repositories that have linked
+        worktrees.
+
+        When several checkouts match they are listed in the error, or picked
+        with fzf when it is installed and the console is interactive. Set
+        $env:CDWT_FZF = '0' to never open fzf. Without Name, fzf opens a picker
+        over every checkout.
+    .PARAMETER Name
+        Branch name, worktree folder name, or a unique prefix/substring of
+        either. Tab-completes from the known folder and branch names.
+    .PARAMETER List
+        List the known checkouts instead of changing directory.
+    .EXAMPLE
+        cdwt devsecninja-openclaw-trek-read-only
+        Jumps to the worktree that has that branch checked out, whatever its
+        folder is called.
+    .EXAMPLE
+        cdwt -List
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Position = 0)]
+        [ArgumentCompleter({
+                param($commandName, $parameterName, $wordToComplete, $commandAst, $fakeBoundParameters)
+                $module = Get-Module DotfilesHelpers
+                if (-not $module) { return }
+                & $module { param($w) Get-CdwtCompletion $w } $wordToComplete
+            })]
+        [string]$Name,
+
+        [Alias('l')]
+        [switch]$List
+    )
+
+    $folders = @(Get-CdwtFolderEntry)
+
+    # Fast path: an exact folder-name match needs no git at all.
+    if ($Name -and -not $List) {
+        $exact = @(Select-CdwtMatch $folders $Name 'Exact')
+        if ($exact.Count -eq 1) {
+            Set-Location -LiteralPath $exact[0].Path
+            return
+        }
+    }
+
+    $entries = @(Merge-CdwtEntry $folders)
+    if ($entries.Count -eq 0) {
+        Write-Error "cdwt: no git checkouts found under: $((Get-CdwtRoot) -join ', ')"
+        return
+    }
+
+    if ($List) {
+        if ($Name) { return Select-CdwtMatch $entries $Name 'Substring' }
+        return $entries
+    }
+
+    $canPick = Test-CdwtCanPick
+    if (-not $Name) {
+        if (-not $canPick) {
+            Write-Error 'Usage: cdwt <name>  (install fzf for an interactive picker; see cdwt -List)'
+            return
+        }
+        $path = Select-CdwtWithFzf $entries ''
+        if ($path) { Set-Location -LiteralPath $path }
+        return
+    }
+
+    foreach ($level in 'Exact', 'Prefix', 'Substring') {
+        $hits = @(Select-CdwtMatch $entries $Name $level)
+        if ($hits.Count -eq 0) { continue }
+        if ($hits.Count -eq 1) {
+            Set-Location -LiteralPath $hits[0].Path
+            return
+        }
+        if ($canPick) {
+            $path = Select-CdwtWithFzf $hits $Name
+            if ($path) { Set-Location -LiteralPath $path }
+            return
+        }
+        Write-Error ("cdwt: '{0}' matches {1} checkouts; be more specific:{2}{3}" -f $Name, $hits.Count, [Environment]::NewLine, (Format-CdwtEntry $hits))
+        return
+    }
+
+    Write-Error "cdwt: no worktree or repository matches '$Name'"
+}
+
 # SIG # Begin signature block
 # MIIfEQYJKoZIhvcNAQcCoIIfAjCCHv4CAQExDzANBglghkgBZQMEAgEFADB5Bgor
 # BgEEAYI3AgEEoGswaTA0BgorBgEEAYI3AgEeMCYCAwEAAAQQH8w7YFlLCE63JNLG

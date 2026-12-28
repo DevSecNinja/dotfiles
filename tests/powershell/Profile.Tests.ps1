@@ -344,6 +344,21 @@ Describe "DotfilesHelpers Module" {
             'Get-SopsGitBashPath'
             'Get-SopsOpConfirmation'
             'Invoke-SopsOpStep'
+            'Test-CdwtWindows'
+            'Get-CdwtRoot'
+            'Test-CdwtCheckout'
+            'Get-CdwtFolderEntry'
+            'New-CdwtPathSet'
+            'Get-CdwtGitTarget'
+            'ConvertTo-CdwtLocalPath'
+            'ConvertFrom-CdwtPorcelain'
+            'Get-CdwtGitEntry'
+            'Merge-CdwtEntry'
+            'Select-CdwtMatch'
+            'Test-CdwtCanPick'
+            'Select-CdwtWithFzf'
+            'Format-CdwtEntry'
+            'Get-CdwtCompletion'
         )
 
         # Discover every top-level function defined across the Public files using

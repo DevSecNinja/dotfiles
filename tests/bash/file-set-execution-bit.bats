@@ -137,6 +137,19 @@ teardown() {
 	[ -x script.sh ]
 }
 
+@test "file-set-execution-bit: handles tracked files whose names start with a hyphen" {
+	echo "#!/bin/bash" >-example.sh
+	chmod -x -- -example.sh
+	git add -- -example.sh
+	git commit -q -m "Add hyphen-named script"
+
+	run file-set-execution-bit -- -example.sh
+	[ "$status" -eq 0 ]
+	[[ "$output" =~ "Making executable: -example.sh" ]]
+	[ -x -example.sh ]
+	[[ "$(git ls-files --stage -- -example.sh)" == 100755* ]]
+}
+
 @test "file-set-execution-bit: processes both staged and unstaged files" {
 	# Create staged file
 	echo "#!/bin/bash" >staged.sh

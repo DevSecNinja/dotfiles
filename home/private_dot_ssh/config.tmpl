@@ -61,6 +61,30 @@ Host svlazext.{{ .privateDomain }}
 Host svlazextpub.{{ .privateDomain }}
     HostName svlazextpub.{{ .privateDomain }}
 
+# Azure agent server (Orca)
+# AI agents run here, so never forward the 1Password SSH agent: they could
+# use your keys. ssh keeps the first value it sees, so this "no" also wins
+# over any later Host * default.
+Host svlazorca.{{ .privateDomain }}
+    HostName svlazorca.{{ .privateDomain }}
+    ForwardAgent no
+
+# Orca agent account, for commands and copilot-ssh
+Host svlazorca-orca
+    HostName svlazorca.{{ .privateDomain }}
+    User orca
+    ForwardAgent no
+
+# Orca desktop app tunnel: `ssh -N svlazorca-orca-tunnel`. Kept apart from
+# svlazorca-orca because a second session could not bind the port and would
+# exit under ExitOnForwardFailure.
+Host svlazorca-orca-tunnel
+    HostName svlazorca.{{ .privateDomain }}
+    User orca
+    ForwardAgent no
+    LocalForward 6768 127.0.0.1:6768
+    ExitOnForwardFailure yes
+
 {{ end -}}
 Host *
     User {{ .username }}

@@ -284,6 +284,55 @@ present, so a fresh machine with a Dev Drive gets `D:\projects` instead of
 The Linux/macOS shell configs (`fish`, `bash`, `zsh`) always use
 `$HOME/projects`; Dev Drive is a Windows-only feature.
 
+### Jump to a worktree: `cdwt`
+
+`cdwt <name>` changes directory to a git worktree (or repository) by its
+**branch name or its folder name**. Coding agents often create worktrees whose
+folder differs from the branch, for example the folder
+`copilot-worktrees\truenas-apps\devsecninja-didactic-broccoli` holding the
+branch `devsecninja-openclaw-trek-read-only`; both names work.
+
+| Shell      | Command                                  | Alias  |
+| ---------- | ---------------------------------------- | ------ |
+| Bash / Zsh | `cdwt`                                   |        |
+| fish       | `cdwt`                                   |        |
+| PowerShell | `Set-LocationWorktree`                   | `cdwt` |
+| PowerShell | `Get-ProjectWorktree` (list, as objects) |        |
+
+```console
+$ cdwt devsecninja-openclaw-trek-read-only   # by branch
+$ cdwt devsecninja-didactic-broccoli         # by folder
+$ cdwt openclaw-trek                         # unique prefix or substring
+$ cdwt --list                                # everything cdwt knows (cdwt -List in PowerShell)
+```
+
+Matching is case-insensitive: an exact folder or branch match wins, then a
+unique prefix, then a unique substring. When several checkouts match they are
+listed, or offered in [fzf](https://github.com/junegunn/fzf) when it is
+installed and the shell is interactive (set `CDWT_FZF=0` to turn the picker
+off). Names tab-complete in every shell.
+
+It looks one or two levels deep under these roots, skipping any that don't
+exist. Override them with `CDWT_ROOTS` (`:`-separated, `;` on Windows):
+
+| Platform                     | Default roots                                                               |
+| ---------------------------- | --------------------------------------------------------------------------- |
+| Windows (PowerShell)         | `Get-ProjectsPath` and its `copilot-worktrees` subfolder                    |
+| WSL (bash, zsh, fish)        | `/mnt/d/projects`, `/mnt/d/projects/copilot-worktrees`, plus the Linux ones |
+| Linux and macOS (all shells) | `~/projects`, `~/projects/copilot-worktrees`                                |
+
+Relative roots are resolved against the current directory. bash, zsh and fish
+also resolve symlinked roots, so the same checkout is never listed twice.
+
+A plain folder scan runs first, and an exact folder-name match changes
+directory without running git. Otherwise `git worktree list --porcelain` runs
+in parallel, once per repository that has linked worktrees (including
+repositories outside the roots whose worktrees are inside them). In WSL, bash,
+zsh and fish query repositories on `/mnt/<drive>` with `git.exe` when it is on
+the `PATH`, which is roughly ten times faster than Linux git across the Windows
+mount. They fall back to Linux git when `git.exe` can't read a worktree.
+PowerShell on Linux or in WSL always uses `git` and the Linux default roots.
+
 ## Windows package caches
 
 Chezmoi configures `NUGET_PACKAGES`, `UV_CACHE_DIR`, `npm_config_cache` and
