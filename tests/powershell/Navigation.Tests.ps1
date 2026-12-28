@@ -205,6 +205,47 @@ Describe "Set-LocationUpUp Function" -Tag "Unit" {
             $env:GIT_DIR = $savedGitDir
         }
     }
+
+    It "Should list and query each repository once when roots overlap" {
+        $saved = $env:CDWT_ROOTS
+        try {
+            $projects = Split-Path $script:Cdwt.Beta -Parent
+            $sep = [System.IO.Path]::PathSeparator
+            # projects twice, plus their parent, which reaches projects\alpha too.
+            $env:CDWT_ROOTS = "$projects$sep$projects$sep$(Split-Path $projects -Parent)"
+            $module = Get-Module DotfilesHelpers
+            $targets = @(& $module { Get-CdwtGitTarget @(Get-CdwtFolderEntry) })
+            $targets | Should -Be @((Join-Path $projects 'alpha'), (Join-Path $projects 'beta'))
+
+            $paths = @(Get-ProjectWorktree).Path
+            $paths.Count | Should -Be @($paths | Sort-Object -Unique).Count
+
+            Set-LocationWorktree 'alpha' -ErrorAction Stop
+            (Get-Location).Path | Should -Be (Join-Path $projects 'alpha')
+        }
+        finally {
+            $env:CDWT_ROOTS = $saved
+        }
+    }
+
+    It "Should match the fzf query literally and keep extended search without one" {
+        $module = Get-Module DotfilesHelpers
+        $entry = [pscustomobject]@{ Name = "it's^`$!|"; Branch = ''; Path = 'X:\its' }
+        function global:fzf { $global:CdwtFzfArgs = $args; @($input)[0] }
+        try {
+            $path = & $module { param($e) Select-CdwtWithFzf @($e) "it's^`$!|" } $entry
+            $path | Should -Be 'X:\its'
+            $global:CdwtFzfArgs | Should -Contain '--no-extended'
+            $global:CdwtFzfArgs | Should -Contain "--query=it's^`$!|"
+
+            $null = & $module { param($e) Select-CdwtWithFzf @($e) '' } $entry
+            $global:CdwtFzfArgs | Should -Not -Contain '--no-extended'
+        }
+        finally {
+            Remove-Item Function:\global:fzf -ErrorAction SilentlyContinue
+            Remove-Variable CdwtFzfArgs -Scope Global -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 # SIG # Begin signature block

@@ -50,15 +50,20 @@ function Test-CdwtCheckout([string]$Path) {
 function Get-CdwtFolderEntry {
     # Checkouts one or two levels below each root (folders with a .git entry).
     # Never descends into a checkout, so it stays a cheap directory listing.
+    # Overlapping roots (one inside another, or the same folder twice) reach a
+    # checkout more than once; it is listed, and later queried with git, once.
+    $seen = New-CdwtPathSet
     foreach ($root in Get-CdwtRoot) {
         foreach ($dir in [System.IO.Directory]::GetDirectories($root)) {
             if (Test-CdwtCheckout $dir) {
-                [pscustomobject]@{ Name = [System.IO.Path]::GetFileName($dir); Branch = ''; Path = $dir }
+                if ($seen.Add($dir)) {
+                    [pscustomobject]@{ Name = [System.IO.Path]::GetFileName($dir); Branch = ''; Path = $dir }
+                }
                 continue
             }
             try { $subs = [System.IO.Directory]::GetDirectories($dir) } catch { continue }
             foreach ($sub in $subs) {
-                if (Test-CdwtCheckout $sub) {
+                if ((Test-CdwtCheckout $sub) -and $seen.Add($sub)) {
                     [pscustomobject]@{ Name = [System.IO.Path]::GetFileName($sub); Branch = ''; Path = $sub }
                 }
             }
@@ -210,8 +215,11 @@ function Test-CdwtCanPick {
 }
 
 function Select-CdwtWithFzf([object[]]$Entry, [string]$Query) {
+    # With a query (the user's Name), extended search is off so characters
+    # such as ' ^ $ ! | are matched literally instead of as fzf operators,
+    # which could otherwise filter out every candidate cdwt matched.
     $fzfArgs = @('-i', '--prompt=worktree> ', '--height=20', '--no-multi', '--delimiter=\t')
-    if ($Query) { $fzfArgs += "--query=$Query" }
+    if ($Query) { $fzfArgs += @('--no-extended', "--query=$Query") }
     $line = $Entry | ForEach-Object { "{0}`t{1}`t{2}" -f $_.Name, $(if ($_.Branch) { $_.Branch } else { '-' }), $_.Path } |
         fzf @fzfArgs
     if ($line) { ($line -split "`t")[2] }

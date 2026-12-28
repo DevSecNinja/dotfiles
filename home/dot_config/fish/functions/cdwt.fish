@@ -91,9 +91,9 @@ function cdwt --description "cd into a git worktree or repository by branch or f
             echo "Usage: cdwt [NAME]  (install fzf for an interactive picker; see 'cdwt --list')" >&2
             return 1
         end
-        set -l pick (printf '%s\n' $entries | fzf -i --prompt='worktree> ' --height=20 --no-multi)
+        set -l pick (_cdwt_pick '' $entries)
         or return 1
-        cd (string split \t -- $pick)[3]
+        cd $pick
         return
     end
 
@@ -108,9 +108,9 @@ function cdwt --description "cd into a git worktree or repository by branch or f
             return
         end
         if test $can_pick -eq 1
-            set -l pick (printf '%s\n' $hits | fzf -i --prompt='worktree> ' --height=20 --no-multi --query=$query)
+            set -l pick (_cdwt_pick $query $hits)
             or return 1
-            cd (string split \t -- $pick)[3]
+            cd $pick
             return
         end
         echo "cdwt: '$query' matches $n checkouts; be more specific:" >&2
@@ -147,10 +147,12 @@ function _cdwt_roots --description "Print the existing cdwt roots, one per line"
             # paths) agree on symlinked or relative roots.
             path resolve -- $root
         end
-    end
+    end | awk '!seen[$0]++'
 end
 
 function _cdwt_scan --description "List checkouts one or two levels below the roots"
+    # Overlapping roots (one inside another, or the same folder twice) reach a
+    # checkout more than once; it is listed, and later queried with git, once.
     for root in (_cdwt_roots)
         for dir in $root/*/ $root/.*/
             set dir (string replace -r '/+$' '' -- $dir)
@@ -165,7 +167,24 @@ function _cdwt_scan --description "List checkouts one or two levels below the ro
                 end
             end
         end
+    end | awk -F'\t' '!seen[$3]++'
+end
+
+function _cdwt_pick --description "Pick an entry in fzf and print its path" --argument-names query
+    # Usage: _cdwt_pick QUERY ENTRY... (QUERY may be ""). With a query (the
+    # user's NAME), extended search is off so characters such as ' ^ $ ! |
+    # are matched literally instead of as fzf operators, which could
+    # otherwise filter out every candidate cdwt matched.
+    set -l pick
+    if test -n "$query"
+        set pick (printf '%s\n' $argv[2..-1] | fzf -i --no-extended --prompt='worktree> ' --height=20 --no-multi --query=$query)
+        or return 1
+    else
+        set pick (printf '%s\n' $argv[2..-1] | fzf -i --prompt='worktree> ' --height=20 --no-multi)
+        or return 1
     end
+    test -n "$pick"; or return 1
+    echo (string split \t -- $pick[1])[3]
 end
 
 function _cdwt_git_entries --description "Query git worktree lists for the given repositories in parallel"

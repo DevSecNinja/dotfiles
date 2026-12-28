@@ -54,11 +54,13 @@ _cdwt_roots() {
         else
             (CDPATH='' builtin cd -P -- "${root}" 2>/dev/null && pwd -P)
         fi
-    done
+    done | awk '!seen[$0]++'
 }
 
 # _cdwt_scan -> "name<TAB>-<TAB>path" for every checkout one or two levels
 # below a root (a folder with a .git entry). Does not descend into checkouts.
+# Overlapping roots (one inside another, or the same folder twice) reach a
+# checkout more than once; it is listed, and later queried with git, once.
 _cdwt_scan() {
     # zsh aborts on an unmatched glob; bash keeps it literal (filtered below).
     [ -n "${ZSH_VERSION:-}" ] && setopt localoptions nullglob
@@ -78,7 +80,7 @@ _cdwt_scan() {
                 fi
             done
         done
-    done
+    done | awk -F'\t' '!seen[$3]++'
 }
 
 # _cdwt_git_entries REPO... -> "name<TAB>branch<TAB>path" from
@@ -221,6 +223,20 @@ _cdwt_format() {
     awk -F'\t' '{ printf "%-36s %-44s %s\n", $1, $2, $3 }'
 }
 
+# _cdwt_pick [QUERY] <ENTRIES -> path of the entry picked in fzf. With a QUERY
+# (the user's NAME), extended search is off so characters such as ' ^ $ ! |
+# are matched literally instead of as fzf operators, which could otherwise
+# filter out every candidate cdwt matched.
+_cdwt_pick() {
+    local pick
+    if [ -n "${1:-}" ]; then
+        pick="$(fzf -i --no-extended --prompt='worktree> ' --height=20 --no-multi --query="${1}")" || return 1
+    else
+        pick="$(fzf -i --prompt='worktree> ' --height=20 --no-multi)" || return 1
+    fi
+    printf '%s\n' "${pick}" | cut -f3
+}
+
 # _cdwt_names_refresh -> fill _CDWT_NAMES_CACHE with folder and branch names
 # for tab completion, at most every 30s. Call it directly (not in a command
 # substitution) so the cache survives between <Tab> presses.
@@ -310,8 +326,8 @@ cdwt() {
             echo "Usage: cdwt [NAME]  (install fzf for an interactive picker; see 'cdwt --list')" >&2
             return 1
         fi
-        pick="$(printf '%s\n' "${entries}" | fzf -i --prompt='worktree> ' --height=20 --no-multi)" || return 1
-        cd "$(printf '%s\n' "${pick}" | cut -f3)" || return 1
+        pick="$(printf '%s\n' "${entries}" | _cdwt_pick)" || return 1
+        cd "${pick}" || return 1
         return 0
     fi
 
@@ -325,8 +341,8 @@ cdwt() {
             return 0
         fi
         if [ "${can_pick}" = true ]; then
-            pick="$(printf '%s\n' "${hits}" | fzf -i --prompt='worktree> ' --height=20 --no-multi --query="${query}")" || return 1
-            cd "$(printf '%s\n' "${pick}" | cut -f3)" || return 1
+            pick="$(printf '%s\n' "${hits}" | _cdwt_pick "${query}")" || return 1
+            cd "${pick}" || return 1
             return 0
         fi
         echo "cdwt: '${query}' matches ${count##* } checkouts; be more specific:" >&2

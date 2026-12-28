@@ -310,7 +310,9 @@ Matching is case-insensitive: an exact folder or branch match wins, then a
 unique prefix, then a unique substring. When several checkouts match they are
 listed, or offered in [fzf](https://github.com/junegunn/fzf) when it is
 installed and the shell is interactive (set `CDWT_FZF=0` to turn the picker
-off). Names tab-complete in every shell.
+off). The picker opens with your name as its query, matched literally, so
+characters such as `'`, `^` or `|` don't act as fzf search operators. Names
+tab-complete in every shell.
 
 It looks one or two levels deep under these roots, skipping any that don't
 exist. Override them with `CDWT_ROOTS` (`:`-separated, `;` on Windows):
