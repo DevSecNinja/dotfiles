@@ -231,6 +231,7 @@ Describe "Set-LocationUpUp Function" -Tag "Unit" {
     It "Should match the fzf query literally and keep extended search without one" {
         $module = Get-Module DotfilesHelpers
         $entry = [pscustomobject]@{ Name = "it's^`$!|"; Branch = ''; Path = 'X:\its' }
+        $savedFzf = ${function:global:fzf}
         function global:fzf { $global:CdwtFzfArgs = $args; @($input)[0] }
         try {
             $path = & $module { param($e) Select-CdwtWithFzf @($e) "it's^`$!|" } $entry
@@ -242,7 +243,8 @@ Describe "Set-LocationUpUp Function" -Tag "Unit" {
             $global:CdwtFzfArgs | Should -Not -Contain '--no-extended'
         }
         finally {
-            Remove-Item Function:\fzf -ErrorAction SilentlyContinue
+            if ($savedFzf) { ${function:global:fzf} = $savedFzf }
+            else { Remove-Item Function:\fzf -ErrorAction SilentlyContinue }
             Remove-Variable CdwtFzfArgs -Scope Global -ErrorAction SilentlyContinue
         }
     }
