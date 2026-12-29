@@ -242,7 +242,7 @@ Describe "Set-LocationUpUp Function" -Tag "Unit" {
             $global:CdwtFzfArgs | Should -Not -Contain '--no-extended'
         }
         finally {
-            Remove-Item Function:\global:fzf -ErrorAction SilentlyContinue
+            Remove-Item Function:\fzf -ErrorAction SilentlyContinue
             Remove-Variable CdwtFzfArgs -Scope Global -ErrorAction SilentlyContinue
         }
     }
