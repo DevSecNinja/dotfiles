@@ -1,5 +1,12 @@
 #!/usr/bin/env bats
 # Tests for Chezmoi apply dry-run validation
+#
+# chezmoi 2.75+ runs `init --apply` as a separate `chezmoi apply` process that
+# reads the generated config from disk, and `init --dry-run` never writes that
+# config. `init --apply --dry-run` therefore renders templates without the
+# config template's data (e.g. `.installType`). Instead, run a real `init` that
+# writes chezmoi's own config and state to a throwaway directory, then a
+# dry-run `apply`.
 
 # Setup function runs before each test
 setup() {
@@ -9,6 +16,22 @@ setup() {
 
 	# Ensure PATH includes ~/.local/bin for chezmoi
 	export PATH="${HOME}/.local/bin:${PATH}"
+
+	TEMP_DIR="$(mktemp -d)"
+}
+
+teardown() {
+	rm -rf "$TEMP_DIR"
+}
+
+# Keep the generated config, persistent state and cache out of the real
+# ~/.config/chezmoi. HOME is left alone so mise shims keep working.
+isolated_chezmoi() {
+	chezmoi \
+		--config="$TEMP_DIR/chezmoi.yaml" \
+		--persistent-state="$TEMP_DIR/chezmoistate.boltdb" \
+		--cache="$TEMP_DIR/cache" \
+		"$@"
 }
 
 @test "test-chezmoi-apply: chezmoi command is available" {
@@ -20,13 +43,17 @@ setup() {
 	[ "$status" -eq 0 ]
 }
 
-@test "test-chezmoi-apply: dry-run init succeeds" {
+@test "test-chezmoi-apply: init and dry-run apply succeed" {
 	if ! command -v chezmoi >/dev/null 2>&1; then
 		skip "Chezmoi not installed"
 	fi
 
 	cd "$REPO_ROOT/home"
-	run chezmoi init --apply --dry-run --no-tty --source=.
+	run isolated_chezmoi init --no-tty --source=.
+	[ "$status" -eq 0 ]
+
+	run isolated_chezmoi apply --dry-run --no-tty --source=.
+	echo "$output"
 	[ "$status" -eq 0 ]
 }
 
@@ -35,26 +62,22 @@ setup() {
 		skip "Chezmoi not installed"
 	fi
 
-	# Use a separate destination directory so we can verify that
-	# `chezmoi init --apply --dry-run` doesn't write any managed
-	# files to it. We also redirect HOME so chezmoi's own config
-	# and state files (which are always written by `init`, even
-	# during --dry-run) land in an isolated, throwaway location.
-	local temp_home temp_dest
-	temp_home="$(mktemp -d)"
-	temp_dest="$(mktemp -d)"
+	# Use a separate destination directory so we can verify that the dry-run
+	# apply doesn't write any managed files to it.
+	local temp_dest="$TEMP_DIR/dest"
+	mkdir -p "$temp_dest"
 
 	cd "$REPO_ROOT/home"
-	HOME="$temp_home" run chezmoi init --apply --dry-run --no-tty --source=. --destination="$temp_dest"
+	run isolated_chezmoi init --no-tty --source=.
+	[ "$status" -eq 0 ]
 
-	# Verify no managed files were actually created in the destination.
-	local file_count
-	file_count=$(find "$temp_dest" -type f 2>/dev/null | wc -l)
-
-	# Cleanup
-	rm -rf "$temp_home" "$temp_dest"
+	run isolated_chezmoi apply --dry-run --no-tty --source=. --destination="$temp_dest"
+	echo "$output"
+	[ "$status" -eq 0 ]
 
 	# In dry-run mode, no files should be created in the destination
+	local file_count
+	file_count=$(find "$temp_dest" -type f 2>/dev/null | wc -l)
 	[ "$file_count" -eq 0 ]
 }
 
@@ -73,13 +96,11 @@ setup() {
 		skip "Chezmoi not installed"
 	fi
 
-	# Initialize chezmoi with the source directory
 	cd "$REPO_ROOT/home"
-
-	# Check if any files would be managed (in dry-run mode with --no-tty to avoid prompts)
-	run bash -c "chezmoi init --apply --dry-run --no-tty --source=. 2>&1 || true"
+	run isolated_chezmoi init --no-tty --source=.
 	[ "$status" -eq 0 ]
 
-	# Output should contain some file references
-	[[ "$output" != "" ]] || skip "No output from dry-run"
+	run isolated_chezmoi managed --source=.
+	[ "$status" -eq 0 ]
+	[ -n "$output" ]
 }

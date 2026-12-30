@@ -199,7 +199,7 @@ jobs:
           fi
           required_chezmoi_version="$(tr -d '[:space:]' < home/.chezmoiversion)"
           installed_chezmoi_version="$(chezmoi --version 2>/dev/null | head -n 1)"
-          if ! printf '%s\n' "$installed_chezmoi_version" | grep -qF "$required_chezmoi_version"; then
+          if ! grep -qF "$required_chezmoi_version" <<<"$installed_chezmoi_version"; then
             echo "❌ Expected chezmoi ${required_chezmoi_version}, got: ${installed_chezmoi_version}"
             exit 1
           fi
@@ -264,7 +264,7 @@ jobs:
           fi
           required_chezmoi_version="$(tr -d '[:space:]' < home/.chezmoiversion)"
           installed_chezmoi_version="$(chezmoi --version 2>/dev/null | head -n 1)"
-          if ! printf '%s\n' "$installed_chezmoi_version" | grep -qF "$required_chezmoi_version"; then
+          if ! grep -qF "$required_chezmoi_version" <<<"$installed_chezmoi_version"; then
             echo "❌ Expected chezmoi ${required_chezmoi_version}, got: ${installed_chezmoi_version}"
             exit 1
           fi
