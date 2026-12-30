@@ -22,12 +22,12 @@ grep -q '^sops_version=' "${target}" || {
     exit 1
 }
 
-report="$("${SOPS_BIN}" decrypt --input-type dotenv --output-type dotenv "${target}" |
+if ! report="$("${SOPS_BIN}" decrypt --input-type dotenv --output-type dotenv "${target}" |
     awk -F= '{ name = $1; value = substr($0, length(name) + 2); gsub(/^"|"$/, "", value);
-        if (value == "GENERATE" || value == "CHANGE_ME") print "UNRESOLVED:" name; else print "PRESENT:" name }')" || {
+        if (value == "GENERATE" || value == "CHANGE_ME") print "UNRESOLVED:" name; else print "PRESENT:" name }')"; then
     echo "decryption failed for ${target}" >&2
     exit 1
-}
+fi
 
 status=0
 for variable in "$@"; do
