@@ -362,27 +362,3 @@ jobs:
           name: devcontainer-${{ steps.release.outputs.version || 'latest' }}-software-manifest
           path: dist/devcontainer/*.md
           if-no-files-found: error
-
-  # --- Page on main-branch / scheduled / dispatch / tag failure (homelab IRM pager) ---
-  # PR runs are excluded — they only build for validation and a red PR check
-  # is signal enough.
-  notify-irm:
-    name: Notify Grafana IRM
-    needs:
-      - prebuild
-      - merge
-    if: ${{ always() && github.event_name != 'pull_request' }}
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    steps:
-      - name: Harden runner
-        # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@9e6978ed85eb8cc8dd453759de646468bc0febea # main
-
-      - name: Notify Grafana IRM
-        uses: DevSecNinja/.github/.github/actions/notify-irm@9e6978ed85eb8cc8dd453759de646468bc0febea # main
-        with:
-          webhook-url: ${{ secrets.GRAFANA_IRM_WEBHOOK_URL }}
-          # `needs.*.result` is system-controlled, safe to interpolate.
-          job-failed: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
