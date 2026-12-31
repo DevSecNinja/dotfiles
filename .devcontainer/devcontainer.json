@@ -6,7 +6,7 @@
   // fresh, correctly detecting the runtime environment (CI, Codespaces, etc.)
   // Pinned by digest only (no tag): the devcontainers CLI cannot parse a
   // combined `:tag@sha256:...` reference, so Renovate keeps just the digest.
-  "image": "ghcr.io/devsecninja/dotfiles-devcontainer@sha256:b09c30dfbb1f160a73dbb4dff2c04e2af55810ed1309b5bb12f6ace86310a16b",
+  "image": "ghcr.io/devsecninja/dotfiles-devcontainer@sha256:374c908e7bfc0abafe211a62237436e513aea192caaf6a2d944e6691f115d5c6",
   "features": {
     "ghcr.io/devcontainers/features/git-lfs:1": {
       "version": "latest"
