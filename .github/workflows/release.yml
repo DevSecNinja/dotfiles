@@ -142,7 +142,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-        run: |
+        run: |-
           set -euo pipefail
           gh release upload "${TAG}" \
               --repo "${REPO}" \
@@ -159,31 +159,3 @@ jobs:
               --repo "${REPO}" \
               --notes-file /tmp/release-notes.md \
               --draft=false
-
-  # --- Page on release-publish failure (homelab IRM pager) ---
-  # alert_uid is keyed on the tag, so each release has its own alert
-  # group. resolve-on-success is disabled because there is no
-  # subsequent run on the same tag to post a green resolve.
-  notify-irm:
-    name: Notify Grafana IRM
-    needs:
-      - release
-    # `always()` plus the `release` job dependency keeps the firing
-    # condition meaningful; the action itself derives resolved-vs-firing
-    # from `needs.release.result`.
-    if: ${{ always() }}
-    runs-on: ubuntu-26.04
-    permissions:
-      contents: read
-    steps:
-      - name: Harden runner
-        # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@9e6978ed85eb8cc8dd453759de646468bc0febea # main
-
-      - name: Notify Grafana IRM
-        uses: DevSecNinja/.github/.github/actions/notify-irm@9e6978ed85eb8cc8dd453759de646468bc0febea # main
-        with:
-          webhook-url: ${{ secrets.GRAFANA_IRM_WEBHOOK_URL }}
-          # `needs.*.result` is system-controlled, safe to interpolate.
-          job-failed: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
-          resolve-on-success: "false"
