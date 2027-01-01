@@ -501,7 +501,8 @@ function ConvertTo-BitwardenTotpShape {
             $parts = $pair -split '=', 2
             $name = [uri]::UnescapeDataString($parts[0].Replace('+', ' '))
             $val = if ($parts.Count -gt 1) { [uri]::UnescapeDataString($parts[1].Replace('+', ' ')) } else { '' }
-            if (-not $query.ContainsKey($name)) { $query[$name] = $val }
+            # Bitwarden collects the pairs into a HashMap: the last duplicate wins.
+            $query[$name] = $val
         }
         if ($query.ContainsKey('issuer')) { $issuer = $query['issuer'] }
         $secret = if ($query.ContainsKey('secret')) { $query['secret'] } else { '' }
@@ -512,7 +513,9 @@ function ConvertTo-BitwardenTotpShape {
         $accountPart = 'x' * (& $encodedLength $account.Replace(':', ''))
         $label = if ($null -ne $issuer) { ('x' * (& $encodedLength $issuer.Replace(':', ''))) + ':' + $accountPart } else { $accountPart }
     }
-    $shape = 'otpauth://totp/' + $label + '?secret=' + ('A' * (& $base32Length $secret))
+    # url.set_path("") leaves no slash: otpauth://totp?secret=...
+    $path = if ($label -ne '') { '/' + $label } else { '' }
+    $shape = 'otpauth://totp' + $path + '?secret=' + ('A' * (& $base32Length $secret))
     if ($null -ne $issuer) { $shape += '&issuer=' + ('x' * (& $encodedLength $issuer.Replace(':', ''))) }
 
     $period = 0

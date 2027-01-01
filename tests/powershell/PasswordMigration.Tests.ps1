@@ -395,9 +395,11 @@ Describe 'Get-PasswordMigrationFinding edge cases' {
 
     It 'measures a one-time password as the otpauth URI Bitwarden stores (<Case>)' -ForEach @(
         # 680 Base32 chars fit the 687-byte limit raw, but not inside Bitwarden's URI.
-        @{ Case = 'raw secret'; Value = ('A' * 680); Expected = 703 }
+        @{ Case = 'raw secret'; Value = ('A' * 680); Expected = 702 }
         @{ Case = 'full URI'; Value = 'otpauth://totp/ACME%20Co:jane@example.com?secret=JBSWY3DPEHPK3PXP&issuer=ACME%20Co&period=60&digits=8&algorithm=SHA256'; Expected = 122 }
         @{ Case = 'defaults dropped'; Value = 'otpauth://totp/jane?secret=JBSW%20Y3DP&period=30&digits=6&algorithm=SHA1'; Expected = 35 }
+        @{ Case = 'last repeated parameter'; Value = ('otpauth://totp/jane?secret=JBSWY3DPEHPK3PXP&issuer=a&issuer=' + ('i' * 330)); Expected = 712 }
+        @{ Case = 'accountless'; Value = ('otpauth://totp?secret=JBSWY3DPEHPK3PXP&issuer=' + ('i' * 641)); Expected = 687 }
         @{ Case = 'steam'; Value = 'steam://ABCDEFGH'; Expected = 16 }
     ) {
         $shape = InModuleScope DotfilesHelpers -Parameters @{ Value = $Value } { ConvertTo-BitwardenTotpShape -Value $Value }
@@ -411,7 +413,7 @@ Describe 'Get-PasswordMigrationFinding edge cases' {
             fields = @([pscustomobject]@{ id = 'otp'; type = 'OTP'; label = 'one-time password'; value = 'A' * 680 })
         }
         $findings = @(InModuleScope DotfilesHelpers -Parameters @{ Item = $item } { Get-PasswordMigrationFinding -Item $Item -Target Bitwarden })
-        $findings.Detail | Should -Be @('one-time password (as otpauth URI) 703 bytes > 687 (limit 1,000 encrypted chars)')
+        $findings.Detail | Should -Be @('one-time password (as otpauth URI) 702 bytes > 687 (limit 1,000 encrypted chars)')
     }
 
     It 'treats an unsectioned custom Identity field as a custom field' {
