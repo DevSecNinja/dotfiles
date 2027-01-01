@@ -88,7 +88,10 @@ and the number of rows per finding type.
     value must be in it, otherwise it is `FieldValueDiffers`. Without one, the
     value may sit in a native Bitwarden property (card, identity, SSH key,
     URI, a plain note line) or in a field whose label matches no 1Password
-    field (a renamed label); otherwise it is `FieldMissing`.
+    field (a renamed label); otherwise it is `FieldMissing`. Only the parts of an
+    address are looked up in comma- or line-separated Bitwarden values; any other
+    value has to match a whole value. Linked Bitwarden fields are skipped, since
+    they only point at a native property.
 6. SSH keys are the same when the public key (without its comment) or else
     the fingerprint matches, because Bitwarden may store the private key in
     another format. Notes count repeated lines, so a dropped duplicate line is

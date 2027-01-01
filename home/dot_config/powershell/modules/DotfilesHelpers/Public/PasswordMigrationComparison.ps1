@@ -874,15 +874,23 @@ function ConvertTo-BitwardenComparisonDigest {
     $typeName = $script:PasswordComparisonBitwardenTypes[$typeId]
     if (-not $typeName) { $typeName = "Type$typeId" }
 
+    # Whole values and their line/comma fragments are kept apart: fragments
+    # only ever match the components of a composite 1Password value.
     $native = New-PasswordComparisonValueSet
+    $nativeParts = New-PasswordComparisonValueSet
     $all = New-PasswordComparisonValueSet
     $labeled = New-Object System.Collections.Generic.List[object]
+    $addNative = {
+        param([object]$Value)
+        Add-PasswordComparisonValue -Set $native, $all -Value $Value
+        Add-PasswordComparisonValue -Set $nativeParts -Value $Value -Fragments
+    }
     $addLabeled = {
         param([string]$Name, [object]$Value)
         $whole = New-PasswordComparisonValueSet
         $parts = New-PasswordComparisonValueSet
-        Add-PasswordComparisonValue -Set $whole -Value $Value
-        Add-PasswordComparisonValue -Set $parts, $all -Value $Value -Fragments
+        Add-PasswordComparisonValue -Set $whole, $all -Value $Value
+        Add-PasswordComparisonValue -Set $parts -Value $Value -Fragments
         $labeled.Add([pscustomobject]@{ NameKey = $Name.Trim().ToLowerInvariant(); Whole = $whole; Parts = $parts })
     }
 
@@ -897,13 +905,13 @@ function ConvertTo-BitwardenComparisonDigest {
         $username = [string]$login.username
         $password = [string]$login.password
         $totp = [string]$login.totp
-        foreach ($value in @($username, $password, $totp)) { Add-PasswordComparisonValue -Set $native, $all -Value $value }
+        foreach ($value in @($username, $password, $totp)) { & $addNative $value }
         foreach ($uri in @($login.uris | Where-Object { $null -ne $_ })) {
             $key = Get-PasswordComparisonUrlKey -Url ([string]$uri.uri)
             if ($null -eq $key) { continue }
             if ($uriKeys.Count -eq 0) { $primaryHost = $key.Host }
             $uriKeys.Add($key.Key)
-            Add-PasswordComparisonValue -Set $native, $all -Value ([string]$uri.uri)
+            & $addNative ([string]$uri.uri)
         }
         $passkeys = @($login.fido2Credentials | Where-Object { $null -ne $_ }).Count
     }
@@ -911,31 +919,44 @@ function ConvertTo-BitwardenComparisonDigest {
     foreach ($property in 'card', 'identity', 'sshKey', 'bankAccount', 'driversLicense', 'passport') {
         $section = $Item.$property
         if ($null -eq $section) { continue }
-        foreach ($entry in $section.PSObject.Properties) { Add-PasswordComparisonValue -Set $native, $all -Value $entry.Value -Fragments }
+        foreach ($entry in $section.PSObject.Properties) { & $addNative $entry.Value }
     }
     $card = $Item.card
     if ($null -ne $card -and -not [string]::IsNullOrWhiteSpace([string]$card.expYear) -and -not [string]::IsNullOrWhiteSpace([string]$card.expMonth)) {
         $year = ([string]$card.expYear).Trim()
         if ($year.Length -eq 2) { $year = "20$year" }
         $month = ([string]$card.expMonth).Trim().PadLeft(2, '0')
-        Add-PasswordComparisonValue -Set $native, $all -Value "$year$month"
-        Add-PasswordComparisonValue -Set $native, $all -Value "$month/$year"
+        & $addNative "$year$month"
+        & $addNative "$month/$year"
     }
 
     foreach ($field in @($Item.fields | Where-Object { $null -ne $_ })) {
-        if ([string]::IsNullOrWhiteSpace([string]$field.name)) { Add-PasswordComparisonValue -Set $native, $all -Value $field.value -Fragments }
+        # A linked field (type 3) only points at a native property such as the
+        # login username, which is already indexed; it holds no value itself.
+        if ([int]$field.type -eq 3 -or ($null -ne $field.PSObject.Properties['linkedId'] -and $null -ne $field.linkedId -and $null -eq $field.value)) { continue }
+        if ([string]::IsNullOrWhiteSpace([string]$field.name)) { & $addNative $field.value }
         else { & $addLabeled ([string]$field.name) $field.value }
     }
 
     $notes = [string]$Item.notes
     Add-PasswordComparisonValue -Set $native, $all -Value $notes
     foreach ($line in ((ConvertTo-PasswordComparisonText -Value $notes -Mode Trim) -split "`n")) {
-        # "label: value" lines, as some importers write extra fields into notes.
-        if ($line -match '^\s*([^:]{1,100}?)\s*:\s*(?!//)(\S.*)$') {
-            & $addLabeled $Matches[1] $Matches[2]
-            Add-PasswordComparisonValue -Set $native, $all -Value $line
+        # "label: value" lines, as some importers write extra fields into
+        # notes. The label may hold colons itself ("Security: PIN: 1234") and
+        # so may the value, so index the split at each of the first colons.
+        $isLabeled = $false
+        $colon = -1
+        for ($split = 0; $split -lt 3; $split++) {
+            $colon = $line.IndexOf(':', $colon + 1)
+            if ($colon -le 0) { break }
+            $name = $line.Substring(0, $colon).Trim()
+            $value = $line.Substring($colon + 1).Trim()
+            if ($name.Length -eq 0 -or $name.Length -gt 100 -or $value.Length -eq 0 -or $value.StartsWith('//')) { continue }
+            & $addLabeled $name $value
+            $isLabeled = $true
         }
-        else { Add-PasswordComparisonValue -Set $native, $all -Value $line -Fragments }
+        if ($isLabeled) { Add-PasswordComparisonValue -Set $native, $all -Value $line }
+        else { & $addNative $line }
     }
 
     $folder = '(none)'
@@ -963,6 +984,7 @@ function ConvertTo-BitwardenComparisonDigest {
         NoteLines          = Get-PasswordComparisonNoteLine -Notes $notes
         UriKeys            = $uriKeys.ToArray()
         Native             = $native
+        NativeParts        = $nativeParts
         Labeled            = $labeled.ToArray()
         All                = $all
         PasskeyCount       = $passkeys
@@ -1179,10 +1201,12 @@ function Test-PasswordComparisonField {
     $sectionKey = $Field.Section.ToLowerInvariant()
     $named = @()
     if ($sectionKey) {
+        # The whole name must be section, separator(s), label: "Home: PIN"
+        # qualifies for Home > PIN, "Homework: PIN" does not.
         $named = @($Bitwarden.Labeled | Where-Object {
-                $_.NameKey.Length -gt ($sectionKey.Length + $labelKey.Length) -and
-                $_.NameKey.StartsWith($sectionKey) -and
-                (Test-PasswordComparisonLabel -NameKey $_.NameKey -LabelKey $labelKey)
+                $middle = $_.NameKey.Length - $sectionKey.Length - $labelKey.Length
+                $middle -gt 0 -and $_.NameKey.StartsWith($sectionKey) -and $_.NameKey.EndsWith($labelKey) -and
+                $_.NameKey.Substring($sectionKey.Length, $middle) -match '^[^\p{L}\p{N}]+$'
             })
     }
     if ($named.Count -eq 0) {
@@ -1196,8 +1220,13 @@ function Test-PasswordComparisonField {
         }
         return 'Differs'
     }
-    if (Test-PasswordComparisonValueSet -Field $Field -Set $Bitwarden.Native) { return 'Present' }
-    if ($null -ne $Orphans -and (Test-PasswordComparisonValueSet -Field $Field -Set $Orphans)) { return 'Present' }
+    # Fragments (line/comma parts) only count for composite values.
+    $native = if ($Field.Composite) { $Bitwarden.NativeParts } else { $Bitwarden.Native }
+    if (Test-PasswordComparisonValueSet -Field $Field -Set $native) { return 'Present' }
+    if ($null -ne $Orphans) {
+        $orphanSet = if ($Field.Composite) { $Orphans.Parts } else { $Orphans.Whole }
+        if (Test-PasswordComparisonValueSet -Field $Field -Set $orphanSet) { return 'Present' }
+    }
     return 'Missing'
 }
 
@@ -1291,11 +1320,14 @@ function Get-PasswordComparisonPairFinding {
 
     # Bitwarden fields whose label matches no 1Password field: a renamed label.
     $labelKeys = @($one.Fields | ForEach-Object { $_.Label.ToLowerInvariant() } | Select-Object -Unique)
-    $orphans = New-PasswordComparisonValueSet
+    $orphans = [pscustomobject]@{ Whole = New-PasswordComparisonValueSet; Parts = New-PasswordComparisonValueSet }
     foreach ($entry in $bw.Labeled) {
         $nameKey = $entry.NameKey
         if (@($labelKeys | Where-Object { Test-PasswordComparisonLabel -NameKey $nameKey -LabelKey $_ }).Count -gt 0) { continue }
-        foreach ($mode in 'Trim', 'Loose', 'Totp') { $orphans.$mode.UnionWith($entry.Parts.$mode) }
+        foreach ($mode in 'Trim', 'Loose', 'Totp') {
+            $orphans.Whole.$mode.UnionWith($entry.Whole.$mode)
+            $orphans.Parts.$mode.UnionWith($entry.Parts.$mode)
+        }
     }
 
     $missingFields = New-Object System.Collections.Generic.List[string]

@@ -413,6 +413,30 @@ Describe 'Password comparison of a single pair' {
         if ($Expected) { $rows[0].Detail | Should -Be '1 field value(s) differ: private key' }
     }
 
+    It 'does not accept a scalar value that is only part of a comma-separated Bitwarden value' {
+        $op = '{"id":"o","title":"T","vault":{"name":"V"},"category":"SECURE_NOTE","fields":[{"id":"f","type":"CONCEALED","label":"secret","value":"SENTINEL-alpha"}]}'
+        $bw = '{"id":"b","type":2,"name":"T","fields":[{"name":"renamed","value":"SENTINEL-alpha,SENTINEL-corrupt","type":1}],"notes":"SENTINEL-alpha, SENTINEL-other"}'
+        @(script:Get-PairFinding $op $bw | Where-Object Finding -eq 'FieldMissing').Count | Should -Be 1
+    }
+
+    It 'ignores a linked Bitwarden field that shares a label with a 1Password field' {
+        $op = '{"id":"o","title":"T","vault":{"name":"V"},"category":"LOGIN","fields":[{"id":"f","type":"STRING","label":"user","value":"SENTINEL-u"}]}'
+        $bw = '{"id":"b","type":1,"name":"T","login":{"username":"SENTINEL-u","password":null,"uris":[]},"fields":[{"name":"user","value":null,"type":3,"linkedId":100}]}'
+        @(script:Get-PairFinding $op $bw | Where-Object Finding -in 'FieldMissing', 'FieldValueDiffers').Count | Should -Be 0
+    }
+
+    It 'finds a section-qualified field written to a notes line' {
+        $op = '{"id":"o","title":"T","vault":{"name":"V"},"category":"SECURE_NOTE","sections":[{"id":"s","label":"Security"}],"fields":[{"id":"f","section":{"id":"s"},"type":"CONCEALED","label":"PIN","value":"SENTINEL-1234"}]}'
+        $bw = '{"id":"b","type":2,"name":"T","notes":"Security: PIN: SENTINEL-1234"}'
+        @(script:Get-PairFinding $op $bw | Where-Object Finding -in 'FieldMissing', 'FieldValueDiffers', 'SectionsFlattened').Count | Should -Be 0
+    }
+
+    It 'does not let a similarly named section hide a changed value' {
+        $op = '{"id":"o","title":"T","vault":{"name":"V"},"category":"SECURE_NOTE","sections":[{"id":"h","label":"Home"}],"fields":[{"id":"f","section":{"id":"h"},"type":"CONCEALED","label":"PIN","value":"SENTINEL-home"}]}'
+        $bw = '{"id":"b","type":2,"name":"T","fields":[{"name":"Home: PIN","value":"SENTINEL-changed","type":1},{"name":"Homework: PIN","value":"SENTINEL-home","type":1}]}'
+        @(script:Get-PairFinding $op $bw | Where-Object Finding -eq 'FieldValueDiffers').Count | Should -Be 1
+    }
+
     It 'pairs same-title cards by their field values, whatever the Bitwarden order' {
         $pairs = InModuleScope DotfilesHelpers {
             $op = @(
