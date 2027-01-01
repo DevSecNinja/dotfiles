@@ -182,6 +182,15 @@ function Invoke-PasswordMigrationNative {
 
     $process = New-Object System.Diagnostics.Process
     $process.StartInfo = $psi
+    # One deadline covers writing stdin and waiting for exit, so a child that
+    # never reads its input cannot block past -TimeoutSeconds.
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    $remainingMs = { [int][math]::Max(0, $TimeoutSeconds * 1000 - $clock.ElapsedMilliseconds) }
+    $timedOut = {
+        try { $process.Kill() } catch { Write-Verbose "Could not kill $FilePath after the timeout: $_" }
+        [void]$process.WaitForExit(5000)
+        [pscustomobject]@{ ExitCode = -1; StdOut = ''; StdErr = ''; TimedOut = $true }
+    }
     try {
         [void]$process.Start()
         $stdoutTask = $process.StandardOutput.ReadToEndAsync()
@@ -189,16 +198,21 @@ function Invoke-PasswordMigrationNative {
 
         if (-not [string]::IsNullOrEmpty($InputText)) {
             $bytes = $utf8.GetBytes($InputText)
-            $process.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
-            $process.StandardInput.BaseStream.Flush()
+            $stdin = $process.StandardInput.BaseStream
+            try {
+                $writeTask = $stdin.WriteAsync($bytes, 0, $bytes.Length)
+                if (-not $writeTask.Wait((& $remainingMs))) { return (& $timedOut) }
+                if (-not $stdin.FlushAsync().Wait((& $remainingMs))) { return (& $timedOut) }
+            }
+            catch {
+                # The child exited without reading all input (broken pipe);
+                # its exit code and stderr below say why.
+                Write-Verbose "Writing stdin to $FilePath stopped early: $($_.Exception.GetBaseException().Message)"
+            }
         }
-        $process.StandardInput.Close()
+        try { $process.StandardInput.Close() } catch { Write-Verbose "Closing stdin of $FilePath failed: $_" }
 
-        if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
-            try { $process.Kill() } catch { Write-Verbose "Could not kill $FilePath after the timeout: $_" }
-            [void]$process.WaitForExit(5000)
-            return [pscustomobject]@{ ExitCode = -1; StdOut = ''; StdErr = ''; TimedOut = $true }
-        }
+        if (-not $process.WaitForExit((& $remainingMs))) { return (& $timedOut) }
         # The parameterless overload waits for the redirected streams to drain.
         $process.WaitForExit()
 
@@ -497,7 +511,9 @@ function Get-PasswordMigrationFinding {
     $categoryName = Format-PasswordMigrationCategory -Category $category
     $vaultName = if ($Item.vault) { [string]$Item.vault.name } else { '' }
     $fields = @($Item.fields | Where-Object { $null -ne $_ })
-    $urls = @($Item.urls | Where-Object { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace([string]$_.href) })
+    # Keep empty website entries: they are findings in their own right.
+    $urls = @($Item.urls | Where-Object { $null -ne $_ })
+    $websites = @($urls | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_.href) })
     $files = @($Item.files | Where-Object { $null -ne $_ })
     $isLoginLike = $category -in @('LOGIN', 'PASSWORD')
 
@@ -597,22 +613,26 @@ function Get-PasswordMigrationFinding {
         & $newFinding 'Passkey' 'passkey won''t transfer via CSV; use the iOS Credential Exchange or re-register it'
     }
 
-    if ($rules.Contains('ExtraWebsites') -and $urls.Count -gt 1) {
+    if ($rules.Contains('ExtraWebsites') -and $websites.Count -gt 1) {
         $detail = if ($Target -eq 'ApplePasswordsCsv') {
-            "{0} websites; CSV keeps only the primary one" -f $urls.Count
+            "{0} websites; CSV keeps only the primary one" -f $websites.Count
         }
         else {
-            "{0} websites; transfer of the additional ones is undocumented" -f $urls.Count
+            "{0} websites; transfer of the additional ones is undocumented" -f $websites.Count
         }
         & $newFinding 'ExtraWebsites' $detail
     }
 
-    if ($rules.Contains('NoWebsite') -and $urls.Count -eq 0) {
+    # The primary website decides: CSV exports only that one, and a valid
+    # secondary URL must not hide an empty primary.
+    $primaryUrl = Get-PasswordMigrationPrimaryUrl -Item $Item
+    if ($rules.Contains('NoWebsite') -and [string]::IsNullOrWhiteSpace($primaryUrl)) {
+        $what = if ($null -eq $primaryUrl) { 'no website URL' } else { 'primary website is empty' }
         $detail = if ($Target -eq 'ApplePasswordsCsv') {
-            'no website URL; Apple''s CSV import of rows without a website is undocumented'
+            "$what; Apple's CSV import of rows without a website is undocumented"
         }
         else {
-            'no website URL; 1Password for iOS before 8.12.4 failed the export on these'
+            "$what; 1Password for iOS before 8.12.4 failed the export on these"
         }
         & $newFinding 'NoWebsite' $detail
     }
@@ -621,8 +641,12 @@ function Get-PasswordMigrationFinding {
         foreach ($url in $urls) {
             $href = ([string]$url.href).Trim()
             if ($href -match '^(?i)https?://[^/\s]') { continue }
-            $scheme = if ($href -match '^([A-Za-z][A-Za-z0-9+.\-]*):') { "'$($Matches[1])' scheme" } else { 'no scheme' }
-            & $newFinding 'NonWebWebsite' "website with $scheme; test it after the import"
+            # An empty primary is already reported as NoWebsite.
+            if ($href -eq '' -and $url.primary -eq $true) { continue }
+            $problem = if ($href -eq '') { 'empty website entry' }
+            elseif ($href -match '^([A-Za-z][A-Za-z0-9+.\-]*):') { "website with '$($Matches[1])' scheme" }
+            else { 'website with no scheme' }
+            & $newFinding 'NonWebWebsite' "$problem; test it after the import"
         }
     }
 
@@ -641,6 +665,32 @@ function Get-PasswordMigrationFinding {
     }
 }
 
+function Get-PasswordMigrationPrimaryUrl {
+    <#
+    .SYNOPSIS
+        The trimmed href of an item's primary website.
+    .DESCRIPTION
+        Returns $null when the item has no website entries, and an empty
+        string when the primary (or, without a primary flag, the first) entry
+        is empty. Empty entries are kept on purpose so a valid secondary URL
+        cannot stand in for an empty primary.
+    .PARAMETER Item
+        Item object from op.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$Item
+    )
+
+    $urls = @($Item.urls | Where-Object { $null -ne $_ })
+    if ($urls.Count -eq 0) { return $null }
+    $primary = @($urls | Where-Object { $_.primary -eq $true } | Select-Object -First 1)
+    $entry = if ($primary.Count -gt 0) { $primary[0] } else { $urls[0] }
+    return ([string]$entry.href).Trim()
+}
+
 function Get-PasswordMigrationWebsiteHost {
     <#
     .SYNOPSIS
@@ -655,11 +705,8 @@ function Get-PasswordMigrationWebsiteHost {
         [object]$Item
     )
 
-    $urls = @($Item.urls | Where-Object { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace([string]$_.href) })
-    if ($urls.Count -eq 0) { return $null }
-    $primary = @($urls | Where-Object { $_.primary -eq $true } | Select-Object -First 1)
-    $href = if ($primary.Count -gt 0) { [string]$primary[0].href } else { [string]$urls[0].href }
-    $href = $href.Trim()
+    $href = Get-PasswordMigrationPrimaryUrl -Item $Item
+    if ([string]::IsNullOrWhiteSpace($href)) { return $null }
     if ($href -notmatch '^[A-Za-z][A-Za-z0-9+.\-]*://') { $href = "https://$href" }
     $uri = $null
     if (-not [uri]::TryCreate($href, [UriKind]::Absolute, [ref]$uri) -or [string]::IsNullOrEmpty($uri.Host)) { return $null }

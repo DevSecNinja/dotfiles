@@ -369,6 +369,7 @@ Describe "DotfilesHelpers Module" {
             'Format-PasswordMigrationCategory'
             'Get-PasswordMigrationFinding'
             'Get-PasswordMigrationWebsiteHost'
+            'Get-PasswordMigrationPrimaryUrl'
             'Get-PasswordMigrationVaultItem'
         )
 

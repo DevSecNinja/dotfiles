@@ -156,6 +156,17 @@ Describe 'Invoke-PasswordMigrationNative' {
         $result.ExitCode | Should -Not -Be 0
         $watch.Elapsed.TotalSeconds | Should -BeLessThan 30
     }
+
+    It 'still times out when the child never reads a large stdin' {
+        # 4 MB is far beyond any pipe buffer, so a blocking write would hang.
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        $result = InModuleScope DotfilesHelpers -Parameters @{ Exe = $script:Pwsh; InputText = ('x' * 4MB) } {
+            Invoke-PasswordMigrationNative -FilePath $Exe -ArgumentList @('-NoProfile', '-NonInteractive', '-Command', 'Start-Sleep -Seconds 60') -InputText $InputText -TimeoutSeconds 3
+        }
+        $watch.Stop()
+        $result.TimedOut | Should -BeTrue
+        $watch.Elapsed.TotalSeconds | Should -BeLessThan 30
+    }
 }
 
 Describe 'Invoke-PasswordMigrationOp' {
@@ -408,6 +419,24 @@ Describe 'Get-PasswordMigrationFinding edge cases' {
         $findings = @(InModuleScope DotfilesHelpers -Parameters @{ Item = $item } { Get-PasswordMigrationFinding -Item $Item -Target Bitwarden })
         $findings.Count | Should -Be 1
         $findings[0].Detail | Should -BeLike 'field name * 700 bytes > 687*'
+    }
+
+    It 'does not let a valid secondary website hide an empty primary' {
+        $item = [pscustomobject]@{
+            id = 'x'; title = 'Empty primary'; category = 'LOGIN'; vault = [pscustomobject]@{ name = 'Private' }
+            urls = @(
+                [pscustomobject]@{ primary = $true; href = '' }
+                [pscustomobject]@{ href = 'https://secondary.example.com' }
+                [pscustomobject]@{ href = ' ' }
+            )
+            fields = @()
+        }
+        foreach ($target in 'ApplePasswords', 'ApplePasswordsCsv') {
+            $findings = @(InModuleScope DotfilesHelpers -Parameters @{ Item = $item; Target = $target } { Get-PasswordMigrationFinding -Item $Item -Target $Target })
+            @($findings | Where-Object Rule -EQ 'No website URL').Detail | Should -BeLike 'primary website is empty*' -Because $target
+            @($findings | Where-Object Rule -EQ 'Website is not http(s)').Detail | Should -Be @('empty website entry; test it after the import') -Because $target
+        }
+        InModuleScope DotfilesHelpers -Parameters @{ Item = $item } { Get-PasswordMigrationWebsiteHost -Item $Item } | Should -BeNullOrEmpty
     }
 
     It 'flags a passkey for the CSV route when op exposes one' {
