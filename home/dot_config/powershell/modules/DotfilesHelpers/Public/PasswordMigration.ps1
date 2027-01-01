@@ -185,7 +185,8 @@ function Invoke-PasswordMigrationNative {
     # One deadline covers writing stdin and waiting for exit, so a child that
     # never reads its input cannot block past -TimeoutSeconds.
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
-    $remainingMs = { [int][math]::Max(0, $TimeoutSeconds * 1000 - $clock.ElapsedMilliseconds) }
+    $deadlineMs = [long]$TimeoutSeconds * 1000
+    $remainingMs = { [int][math]::Max(0, $deadlineMs - $clock.ElapsedMilliseconds) }
     $timedOut = {
         try { $process.Kill() } catch { Write-Verbose "Could not kill $FilePath after the timeout: $_" }
         [void]$process.WaitForExit(5000)
