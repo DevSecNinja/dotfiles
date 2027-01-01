@@ -282,6 +282,11 @@ Describe 'Compare-PasswordMigration error paths' {
         { Compare-PasswordMigration -ServerUrl 'https://vault.other.example' -NoSummary } | Should -Throw "*configured for 'https://vault.example.com'*"
     }
 
+    It 'refuses a server whose URL only starts with the expected one' {
+        $script:Overrides['bw status*'] = script:New-CliResult -StdOut '{"serverUrl":"https://vault.example.com.other.example","status":"unlocked"}'
+        { Compare-PasswordMigration -ServerUrl 'https://vault.example.com' -NoSummary } | Should -Throw "*configured for 'https://vault.example.com.other.example'*"
+    }
+
     It 'accepts the configured server' {
         { Compare-PasswordMigration -ServerUrl 'https://vault.example.com/' -NoSummary } | Should -Not -Throw
     }
@@ -346,6 +351,82 @@ Describe 'Compare-PasswordMigration error paths' {
         try { Compare-PasswordMigration -NoSummary } catch { $caught = $_.Exception.Message }
         $caught | Should -Match 'not valid JSON'
         $caught | Should -Not -Match 'SENTINEL'
+    }
+}
+
+Describe 'Password comparison of a single pair' {
+    BeforeAll {
+        # Compare one 1Password item with one Bitwarden item, both given as JSON.
+        function script:Get-PairFinding {
+            param([string]$OpJson, [string]$BwJson)
+            InModuleScope DotfilesHelpers -Parameters @{ OpJson = $OpJson; BwJson = $BwJson } {
+                param($OpJson, $BwJson)
+                $pair = [pscustomobject]@{
+                    OnePassword        = ConvertTo-OnePasswordComparisonDigest -Item (ConvertFrom-Json -InputObject $OpJson)
+                    Bitwarden          = ConvertTo-BitwardenComparisonDigest -Item (ConvertFrom-Json -InputObject $BwJson)
+                    MatchedBy          = 'title'
+                    OnePasswordSharing = 1
+                    BitwardenSharing   = 1
+                }
+                Get-PasswordComparisonPairFinding -Pair $pair
+            }
+        }
+    }
+
+    It 'finds a comma-separated field value written to a notes line' {
+        $op = '{"id":"o","title":"T","vault":{"name":"V"},"category":"SECURE_NOTE","fields":[{"id":"f","type":"STRING","label":"contacts","value":"SENTINEL-a@example.com,SENTINEL-b@example.com"}]}'
+        $bw = '{"id":"b","type":2,"name":"T","notes":"contacts: SENTINEL-a@example.com,SENTINEL-b@example.com"}'
+        @(script:Get-PairFinding $op $bw | Where-Object Finding -in 'FieldMissing', 'FieldValueDiffers').Count | Should -Be 0
+    }
+
+    It 'reports swapped values in same-label fields of different sections' {
+        $op = '{"id":"o","title":"T","vault":{"name":"V"},"category":"SECURE_NOTE","sections":[{"id":"w","label":"Work"},{"id":"h","label":"Home"}],"fields":[{"id":"f1","section":{"id":"w"},"type":"CONCEALED","label":"PIN","value":"SENTINEL-work"},{"id":"f2","section":{"id":"h"},"type":"CONCEALED","label":"PIN","value":"SENTINEL-home"}]}'
+        $bw = '{"id":"b","type":2,"name":"T","fields":[{"name":"Work: PIN","value":"SENTINEL-home","type":1},{"name":"Home: PIN","value":"SENTINEL-work","type":1}]}'
+        $row = @(script:Get-PairFinding $op $bw | Where-Object Finding -eq 'FieldValueDiffers')
+        $row.Count | Should -Be 1
+        $row[0].Detail | Should -Be '2 field value(s) differ: Work > PIN, Home > PIN'
+    }
+
+    It 'does not treat secrets that differ only in case, spaces or dashes as equal' {
+        $op = '{"id":"o","title":"T","vault":{"name":"V"},"category":"API_CREDENTIAL","fields":[{"id":"credential","type":"CONCEALED","label":"credential","value":"SENTINEL-Ab c-123"}]}'
+        $bw = '{"id":"b","type":2,"name":"T","fields":[{"name":"credential","value":"sentinelabc123","type":1}]}'
+        @(script:Get-PairFinding $op $bw | Where-Object Finding -eq 'FieldValueDiffers').Count | Should -Be 1
+    }
+
+    It 'reports notes that lost a repeated line' {
+        $op = '{"id":"o","title":"T","vault":{"name":"V"},"category":"SECURE_NOTE","fields":[{"id":"notesPlain","type":"STRING","purpose":"NOTES","label":"notesPlain","value":"SENTINEL-A\nSENTINEL-B\nSENTINEL-A"}]}'
+        $bw = '{"id":"b","type":2,"name":"T","notes":"SENTINEL-A\nSENTINEL-B"}'
+        $row = @(script:Get-PairFinding $op $bw | Where-Object Finding -eq 'NotesDiffer')
+        $row.Count | Should -Be 1
+        $row[0].Severity | Should -Be 'Warning'
+        $row[0].Detail | Should -Be 'notes differ'
+    }
+
+    It 'compares SSH keys by public key: <Case>' -ForEach @(
+        @{ Case = 'different key'; BwPublic = 'ssh-ed25519 AAAATWO'; Expected = 1 }
+        @{ Case = 'same key, other comment'; BwPublic = 'ssh-ed25519 AAAAONE other@host'; Expected = 0 }
+    ) {
+        $op = '{"id":"o","title":"T","vault":{"name":"V"},"category":"SSH_KEY","fields":[{"id":"private_key","type":"SSHKEY","label":"private key","value":"SENTINEL-one"},{"id":"public_key","type":"STRING","label":"public key","value":"ssh-ed25519 AAAAONE me@host"}]}'
+        $bw = '{"id":"b","type":5,"name":"T","sshKey":{"privateKey":"SENTINEL-two","publicKey":"' + $BwPublic + '","keyFingerprint":"fp"}}'
+        $rows = @(script:Get-PairFinding $op $bw | Where-Object Finding -eq 'FieldValueDiffers')
+        $rows.Count | Should -Be $Expected
+        if ($Expected) { $rows[0].Detail | Should -Be '1 field value(s) differ: private key' }
+    }
+
+    It 'pairs same-title cards by their field values, whatever the Bitwarden order' {
+        $pairs = InModuleScope DotfilesHelpers {
+            $op = @(
+                '{"id":"c1","title":"Card","vault":{"name":"V"},"category":"CREDIT_CARD","fields":[{"id":"ccnum","type":"CREDIT_CARD_NUMBER","label":"number","value":"SENTINEL 1111"}]}'
+                '{"id":"c2","title":"Card","vault":{"name":"V"},"category":"CREDIT_CARD","fields":[{"id":"ccnum","type":"CREDIT_CARD_NUMBER","label":"number","value":"SENTINEL 2222"}]}'
+            ) | ForEach-Object { ConvertTo-OnePasswordComparisonDigest -Item (ConvertFrom-Json -InputObject $_) }
+            $bw = @(
+                '{"id":"b2","type":3,"name":"Card","card":{"number":"SENTINEL2222"}}'
+                '{"id":"b1","type":3,"name":"Card","card":{"number":"SENTINEL1111"}}'
+            ) | ForEach-Object { ConvertTo-BitwardenComparisonDigest -Item (ConvertFrom-Json -InputObject $_) }
+            (Find-PasswordComparisonMatch -OpItem @($op) -Bitwarden @($bw)).Pairs
+        }
+        ($pairs | Where-Object { $_.OnePassword.Id -eq 'c1' }).Bitwarden.Id | Should -Be 'b1'
+        ($pairs | Where-Object { $_.OnePassword.Id -eq 'c2' }).Bitwarden.Id | Should -Be 'b2'
     }
 }
 

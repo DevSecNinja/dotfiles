@@ -41,6 +41,11 @@ $script:PasswordComparisonExpectedTypes = @{
     SOCIAL_SECURITY_NUMBER = @('Identity')
 }
 
+# 1Password field types whose values a target may reformat (case, spaces,
+# dashes); every other field is compared exactly, apart from surrounding
+# whitespace.
+$script:PasswordComparisonLooseTypes = @('CREDIT_CARD_NUMBER', 'CREDIT_CARD_TYPE', 'PHONE', 'MONTH_YEAR', 'DATE', 'MENU')
+
 # Fields 1Password derives from another field; Bitwarden derives them too.
 $script:PasswordComparisonDerivedFields = @{
     SSH_KEY = @('public_key', 'fingerprint', 'key_type')
@@ -493,25 +498,46 @@ function Get-PasswordComparisonUrlKey {
     return [pscustomobject]@{ Key = $key; Host = $hostName }
 }
 
+function New-PasswordComparisonValueSet {
+    <#
+    .SYNOPSIS
+        Empty lookup of value digests, one set per normalization mode.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Creates an in-memory object only.')]
+    param()
+
+    return [pscustomobject]@{
+        Trim  = New-Object 'System.Collections.Generic.HashSet[string]'
+        Loose = New-Object 'System.Collections.Generic.HashSet[string]'
+        Totp  = New-Object 'System.Collections.Generic.HashSet[string]'
+    }
+}
+
 function Add-PasswordComparisonValue {
     <#
     .SYNOPSIS
-        Add the loose and TOTP digests of a Bitwarden value, and of its
-        comma/line/colon parts, to a lookup set.
+        Add the digests of a Bitwarden value to one or more value sets.
     .PARAMETER Set
-        HashSet of digests.
+        Sets from New-PasswordComparisonValueSet.
     .PARAMETER Value
         Plaintext value; only its digests are stored.
+    .PARAMETER Fragments
+        Also add each line and comma-separated part, so the components of a
+        1Password address can be found in one Bitwarden value.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
-        [AllowEmptyCollection()]
-        [System.Collections.Generic.HashSet[string]]$Set,
+        [object[]]$Set,
 
         [Parameter(Mandatory = $false)]
         [AllowNull()]
-        [object]$Value
+        [object]$Value,
+
+        [Parameter(Mandatory = $false)]
+        [switch]$Fragments
     )
 
     if ($null -eq $Value) { return }
@@ -520,20 +546,75 @@ function Add-PasswordComparisonValue {
 
     $parts = New-Object System.Collections.Generic.List[string]
     $parts.Add($text)
-    foreach ($part in ($text -split "[`r`n,]")) {
-        if (-not [string]::IsNullOrWhiteSpace($part)) {
-            $parts.Add($part)
-            # "label: value" lines, as some importers write extra fields into notes.
-            $colon = $part.IndexOf(':')
-            if ($colon -gt 0 -and $colon -lt $part.Length - 1) { $parts.Add($part.Substring($colon + 1)) }
+    if ($Fragments) {
+        foreach ($part in ($text -split "[`r`n,]")) {
+            if (-not [string]::IsNullOrWhiteSpace($part) -and $part -ne $text) { $parts.Add($part) }
         }
     }
     foreach ($part in $parts) {
-        foreach ($mode in 'Loose', 'Totp') {
+        foreach ($mode in 'Trim', 'Loose', 'Totp') {
             $hash = Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $part -Mode $mode)
-            if ($hash) { [void]$Set.Add($hash) }
+            if (-not $hash) { continue }
+            foreach ($target in $Set) { [void]$target.$mode.Add($hash) }
         }
     }
+}
+
+function Test-PasswordComparisonValueSet {
+    <#
+    .SYNOPSIS
+        Does a value set hold a 1Password field's value?
+    .DESCRIPTION
+        A composite value (an address) needs every component; any other value
+        needs one of its digests in the field's own normalization mode, so a
+        secret is never matched case- or dash-insensitively.
+    .PARAMETER Field
+        1Password field digest.
+    .PARAMETER Set
+        Set from New-PasswordComparisonValueSet.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$Field,
+
+        [Parameter(Mandatory = $true)]
+        [object]$Set
+    )
+
+    if ($Field.Composite) {
+        return @($Field.Hashes | Where-Object { -not $Set.Loose.Contains($_) }).Count -eq 0
+    }
+    return @($Field.Hashes | Where-Object { $Set.($Field.Mode).Contains($_) }).Count -gt 0
+}
+
+function Test-PasswordComparisonLabel {
+    <#
+    .SYNOPSIS
+        Does a Bitwarden field name stand for a 1Password label: equal, or
+        ending in it after a separator ("Security: PIN" for "PIN")?
+    .PARAMETER NameKey
+        Lower-case Bitwarden field name.
+    .PARAMETER LabelKey
+        Lower-case 1Password label.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
+        [string]$NameKey,
+
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
+        [string]$LabelKey
+    )
+
+    if ($LabelKey.Length -eq 0) { return $false }
+    if ($NameKey -eq $LabelKey) { return $true }
+    return $NameKey.Length -gt $LabelKey.Length -and $NameKey.EndsWith($LabelKey) -and
+    -not [char]::IsLetterOrDigit($NameKey[$NameKey.Length - $LabelKey.Length - 1])
 }
 
 function Get-PasswordComparisonTitleKey {
@@ -576,6 +657,51 @@ function Format-PasswordComparisonCategory {
     return (@($Category.ToLowerInvariant() -split '_' | Where-Object { $_ } | ForEach-Object { $_.Substring(0, 1).ToUpperInvariant() + $_.Substring(1) }) -join ' ')
 }
 
+function Get-PasswordComparisonSshKeyHash {
+    <#
+    .SYNOPSIS
+        Digest of an OpenSSH public key without its comment ("type base64").
+    .PARAMETER PublicKey
+        Public key line.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string]$PublicKey
+    )
+
+    if ([string]::IsNullOrWhiteSpace($PublicKey)) { return '' }
+    $tokens = @($PublicKey.Trim() -split '\s+')
+    return Get-PasswordComparisonHash -Text (@($tokens | Select-Object -First 2) -join ' ')
+}
+
+function Get-PasswordComparisonNoteLine {
+    <#
+    .SYNOPSIS
+        Digests of the non-empty, trimmed lines of a note, duplicates kept.
+    .PARAMETER Notes
+        Note text.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]], [object[]])]
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string]$Notes
+    )
+
+    $lines = New-Object System.Collections.Generic.List[string]
+    foreach ($line in ((ConvertTo-PasswordComparisonText -Value $Notes -Mode Trim) -split "`n")) {
+        $hash = Get-PasswordComparisonHash -Text $line.Trim()
+        if ($hash) { $lines.Add($hash) }
+    }
+    return , $lines.ToArray()
+}
+
 function ConvertTo-OnePasswordComparisonDigest {
     <#
     .SYNOPSIS
@@ -604,6 +730,8 @@ function ConvertTo-OnePasswordComparisonDigest {
     $password = ''
     $notes = ''
     $totp = ''
+    $sshPublicKey = ''
+    $sshFingerprint = ''
     $hasPasskey = ($null -ne $Item.PSObject.Properties['passkey']) -or ($null -ne $Item.PSObject.Properties['passkeys'])
     $firstOtpSeen = $false
 
@@ -622,42 +750,38 @@ function ConvertTo-OnePasswordComparisonDigest {
         }
         elseif ([string]::IsNullOrWhiteSpace([string]$value)) { continue }
 
+        if ($category -eq 'SSH_KEY') {
+            if ([string]$field.id -eq 'public_key') { $sshPublicKey = [string]$value }
+            elseif ([string]$field.id -eq 'fingerprint') { $sshFingerprint = [string]$value }
+        }
+
         $role = 'Other'
         if ($purpose -eq 'USERNAME') { $role = 'Username'; $username = [string]$value }
         elseif ($purpose -eq 'PASSWORD') { $role = 'Password'; $password = [string]$value }
         elseif ($purpose -eq 'NOTES') { $role = 'Notes'; $notes = [string]$value }
         elseif ($type -eq 'OTP' -and $isLoginLike -and -not $firstOtpSeen) { $role = 'Totp'; $totp = [string]$value; $firstOtpSeen = $true }
 
-        $kind = switch ($type) {
-            'OTP' { 'Otp' }
-            'SSHKEY' { 'SshPrivateKey' }
-            default { if ($isComposite) { 'Composite' } else { 'Text' } }
-        }
-
-        $variants = New-Object System.Collections.Generic.List[string]
+        $mode = if ($type -eq 'OTP') { 'Totp' } elseif ($isComposite -or $type -in $script:PasswordComparisonLooseTypes) { 'Loose' } else { 'Trim' }
+        $hashes = New-Object System.Collections.Generic.List[string]
         if ($isComposite) {
-            foreach ($component in $components) { $variants.Add((Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $component -Mode Loose))) }
+            foreach ($component in $components) { $hashes.Add((Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $component -Mode Loose))) }
         }
         else {
             $text = [string]$value
-            $variants.Add((Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $text -Mode Loose)))
+            $hashes.Add((Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $text -Mode $mode)))
+            $forms = @()
             if ($type -eq 'DATE' -and $text -match '^-?\d{1,12}$') {
                 $date = [System.DateTimeOffset]::FromUnixTimeSeconds([long]$text).UtcDateTime
-                foreach ($format in 'yyyy-MM-dd', 'dd-MM-yyyy', 'MM/dd/yyyy', 'dd/MM/yyyy') {
-                    $variants.Add((Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $date.ToString($format, [System.Globalization.CultureInfo]::InvariantCulture) -Mode Loose)))
-                }
+                $forms = @('yyyy-MM-dd', 'dd-MM-yyyy', 'MM/dd/yyyy', 'dd/MM/yyyy' | ForEach-Object { $date.ToString($_, [System.Globalization.CultureInfo]::InvariantCulture) })
             }
             elseif ($type -eq 'MONTH_YEAR' -and $text -match '^(\d{4})(\d{2})$') {
-                foreach ($form in "$($Matches[2])/$($Matches[1])", "$($Matches[2])/$($Matches[1].Substring(2))") {
-                    $variants.Add((Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $form -Mode Loose)))
-                }
+                $forms = @("$($Matches[2])/$($Matches[1])", "$($Matches[2])/$($Matches[1].Substring(2))")
             }
+            foreach ($form in $forms) { $hashes.Add((Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $form -Mode Loose))) }
         }
-
-        $looseHashes = @($variants | Where-Object { $_ })
-        $totpHash = if ($type -eq 'OTP') { Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $value -Mode Totp) } else { '' }
+        $hashes = @($hashes | Where-Object { $_ })
         # Nothing comparable left after normalization (for example "-").
-        if ($looseHashes.Count -eq 0 -and -not $totpHash) { continue }
+        if ($hashes.Count -eq 0) { continue }
 
         $sectionLabel = ''
         if ($null -ne $field.section -and $sectionLabels.ContainsKey([string]$field.section.id)) {
@@ -667,15 +791,14 @@ function ConvertTo-OnePasswordComparisonDigest {
         $label = [string]$field.label
         if ([string]::IsNullOrWhiteSpace($label)) { $label = [string]$field.id }
         $fields.Add([pscustomobject]@{
-                Label       = $label.Trim()
-                Section     = $sectionLabel
-                Role        = $role
-                Kind        = $kind
-                Derived     = ($null -ne $derived -and [string]$field.id -in $derived)
-                Composite   = $isComposite
-                ExactHash   = if ($isComposite) { '' } else { Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $value -Mode Exact) }
-                LooseHashes = $looseHashes
-                TotpHash    = $totpHash
+                Label     = $label.Trim()
+                Section   = $sectionLabel
+                Role      = $role
+                Kind      = if ($type -eq 'SSHKEY') { 'SshPrivateKey' } else { 'Value' }
+                Derived   = ($null -ne $derived -and [string]$field.id -in $derived)
+                Composite = $isComposite
+                Mode      = $mode
+                Hashes    = $hashes
             })
     }
 
@@ -689,35 +812,31 @@ function ConvertTo-OnePasswordComparisonDigest {
         $urls.Add($key)
     }
 
-    $noteLines = New-Object 'System.Collections.Generic.HashSet[string]'
-    foreach ($line in ((ConvertTo-PasswordComparisonText -Value $notes -Mode Trim) -split "`n")) {
-        $hash = Get-PasswordComparisonHash -Text $line.Trim()
-        if ($hash) { [void]$noteLines.Add($hash) }
-    }
-
     $state = if ([string]$Item.state -eq 'ARCHIVED') { 'ARCHIVED' } else { 'ACTIVE' }
     $title = [string]$Item.title
     $usernameKey = (ConvertTo-PasswordComparisonText -Value $username -Mode Trim).ToLowerInvariant()
 
     return [pscustomobject]@{
-        Id            = [string]$Item.id
-        Title         = $title
-        TitleKey      = Get-PasswordComparisonTitleKey -Title $title
-        MatchKey      = '{0}|{1}|{2}' -f (Get-PasswordComparisonTitleKey -Title $title), (Get-PasswordComparisonHash -Text $usernameKey), $primaryHost
-        Vault         = [string]$Item.vault.name
-        State         = $state
-        Category      = $category
-        CategoryName  = Format-PasswordComparisonCategory -Category $category
-        UsernameHash  = Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $username -Mode Trim)
-        PasswordHash  = Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $password -Mode Exact)
-        NotesHash     = Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $notes -Mode Trim)
-        NoteLines     = $noteLines
-        TotpHash      = Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $totp -Mode Totp)
-        Urls          = $urls.ToArray()
-        Fields        = $fields.ToArray()
-        TagCount      = @($Item.tags | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count
-        FileCount     = @($Item.files | Where-Object { $null -ne $_ }).Count
-        HasPasskey    = $hasPasskey
+        Id                 = [string]$Item.id
+        Title              = $title
+        TitleKey           = Get-PasswordComparisonTitleKey -Title $title
+        MatchKey           = '{0}|{1}|{2}' -f (Get-PasswordComparisonTitleKey -Title $title), (Get-PasswordComparisonHash -Text $usernameKey), $primaryHost
+        Vault              = [string]$Item.vault.name
+        State              = $state
+        Category           = $category
+        CategoryName       = Format-PasswordComparisonCategory -Category $category
+        UsernameHash       = Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $username -Mode Trim)
+        PasswordHash       = Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $password -Mode Exact)
+        NotesHash          = Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $notes -Mode Trim)
+        NoteLines          = Get-PasswordComparisonNoteLine -Notes $notes
+        TotpHash           = Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $totp -Mode Totp)
+        SshPublicKeyHash   = Get-PasswordComparisonSshKeyHash -PublicKey $sshPublicKey
+        SshFingerprintHash = Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $sshFingerprint -Mode Trim)
+        Urls               = $urls.ToArray()
+        Fields             = $fields.ToArray()
+        TagCount           = @($Item.tags | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count
+        FileCount          = @($Item.files | Where-Object { $null -ne $_ }).Count
+        HasPasskey         = $hasPasskey
     }
 }
 
@@ -726,6 +845,11 @@ function ConvertTo-BitwardenComparisonDigest {
     .SYNOPSIS
         Reduce a `bw list items` item to the metadata and value digests the
         comparison needs.
+    .DESCRIPTION
+        Values in native properties (login, card, identity, SSH key, URIs,
+        plain note lines) go into one lookup. Custom fields and "label: value"
+        note lines stay tied to their label, so a value under one label never
+        satisfies a 1Password field with another label.
     .PARAMETER Item
         One item from `bw list items`.
     .PARAMETER FolderName
@@ -750,7 +874,18 @@ function ConvertTo-BitwardenComparisonDigest {
     $typeName = $script:PasswordComparisonBitwardenTypes[$typeId]
     if (-not $typeName) { $typeName = "Type$typeId" }
 
-    $values = New-Object 'System.Collections.Generic.HashSet[string]'
+    $native = New-PasswordComparisonValueSet
+    $all = New-PasswordComparisonValueSet
+    $labeled = New-Object System.Collections.Generic.List[object]
+    $addLabeled = {
+        param([string]$Name, [object]$Value)
+        $whole = New-PasswordComparisonValueSet
+        $parts = New-PasswordComparisonValueSet
+        Add-PasswordComparisonValue -Set $whole -Value $Value
+        Add-PasswordComparisonValue -Set $parts, $all -Value $Value -Fragments
+        $labeled.Add([pscustomobject]@{ NameKey = $Name.Trim().ToLowerInvariant(); Whole = $whole; Parts = $parts })
+    }
+
     $login = $Item.login
     $username = ''
     $password = ''
@@ -762,13 +897,13 @@ function ConvertTo-BitwardenComparisonDigest {
         $username = [string]$login.username
         $password = [string]$login.password
         $totp = [string]$login.totp
-        foreach ($value in @($username, $password, $totp)) { Add-PasswordComparisonValue -Set $values -Value $value }
+        foreach ($value in @($username, $password, $totp)) { Add-PasswordComparisonValue -Set $native, $all -Value $value }
         foreach ($uri in @($login.uris | Where-Object { $null -ne $_ })) {
             $key = Get-PasswordComparisonUrlKey -Url ([string]$uri.uri)
             if ($null -eq $key) { continue }
             if ($uriKeys.Count -eq 0) { $primaryHost = $key.Host }
             $uriKeys.Add($key.Key)
-            Add-PasswordComparisonValue -Set $values -Value ([string]$uri.uri)
+            Add-PasswordComparisonValue -Set $native, $all -Value ([string]$uri.uri)
         }
         $passkeys = @($login.fido2Credentials | Where-Object { $null -ne $_ }).Count
     }
@@ -776,35 +911,31 @@ function ConvertTo-BitwardenComparisonDigest {
     foreach ($property in 'card', 'identity', 'sshKey', 'bankAccount', 'driversLicense', 'passport') {
         $section = $Item.$property
         if ($null -eq $section) { continue }
-        foreach ($entry in $section.PSObject.Properties) { Add-PasswordComparisonValue -Set $values -Value $entry.Value }
+        foreach ($entry in $section.PSObject.Properties) { Add-PasswordComparisonValue -Set $native, $all -Value $entry.Value -Fragments }
     }
     $card = $Item.card
     if ($null -ne $card -and -not [string]::IsNullOrWhiteSpace([string]$card.expYear) -and -not [string]::IsNullOrWhiteSpace([string]$card.expMonth)) {
         $year = ([string]$card.expYear).Trim()
         if ($year.Length -eq 2) { $year = "20$year" }
         $month = ([string]$card.expMonth).Trim().PadLeft(2, '0')
-        Add-PasswordComparisonValue -Set $values -Value "$year$month"
-        Add-PasswordComparisonValue -Set $values -Value "$month/$year"
+        Add-PasswordComparisonValue -Set $native, $all -Value "$year$month"
+        Add-PasswordComparisonValue -Set $native, $all -Value "$month/$year"
     }
 
-    $fields = New-Object System.Collections.Generic.List[object]
     foreach ($field in @($Item.fields | Where-Object { $null -ne $_ })) {
-        $value = $field.value
-        Add-PasswordComparisonValue -Set $values -Value $value
-        $fields.Add([pscustomobject]@{
-                NameKey   = ([string]$field.name).Trim().ToLowerInvariant()
-                ExactHash = Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $value -Mode Exact)
-                LooseHash = Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $value -Mode Loose)
-                TotpHash  = Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $value -Mode Totp)
-            })
+        if ([string]::IsNullOrWhiteSpace([string]$field.name)) { Add-PasswordComparisonValue -Set $native, $all -Value $field.value -Fragments }
+        else { & $addLabeled ([string]$field.name) $field.value }
     }
 
     $notes = [string]$Item.notes
-    Add-PasswordComparisonValue -Set $values -Value $notes
-    $noteLines = New-Object 'System.Collections.Generic.HashSet[string]'
+    Add-PasswordComparisonValue -Set $native, $all -Value $notes
     foreach ($line in ((ConvertTo-PasswordComparisonText -Value $notes -Mode Trim) -split "`n")) {
-        $hash = Get-PasswordComparisonHash -Text $line.Trim()
-        if ($hash) { [void]$noteLines.Add($hash) }
+        # "label: value" lines, as some importers write extra fields into notes.
+        if ($line -match '^\s*([^:]{1,100}?)\s*:\s*(?!//)(\S.*)$') {
+            & $addLabeled $Matches[1] $Matches[2]
+            Add-PasswordComparisonValue -Set $native, $all -Value $line
+        }
+        else { Add-PasswordComparisonValue -Set $native, $all -Value $line -Fragments }
     }
 
     $folder = '(none)'
@@ -815,26 +946,30 @@ function ConvertTo-BitwardenComparisonDigest {
     $name = [string]$Item.name
     $usernameKey = (ConvertTo-PasswordComparisonText -Value $username -Mode Trim).ToLowerInvariant()
     $isArchived = $Archived.IsPresent -or ($null -ne $Item.PSObject.Properties['archivedDate'] -and -not [string]::IsNullOrEmpty([string]$Item.archivedDate))
+    $sshKey = $Item.sshKey
 
     return [pscustomobject]@{
-        Id              = [string]$Item.id
-        Name            = $name
-        TitleKey        = Get-PasswordComparisonTitleKey -Title $name
-        MatchKey        = '{0}|{1}|{2}' -f (Get-PasswordComparisonTitleKey -Title $name), (Get-PasswordComparisonHash -Text $usernameKey), $primaryHost
-        TypeName        = $typeName
-        Folder          = $folder
-        Archived        = [bool]$isArchived
-        UsernameHash    = Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $username -Mode Trim)
-        PasswordHash    = Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $password -Mode Exact)
-        TotpHash        = Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $totp -Mode Totp)
-        NotesHash       = Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $notes -Mode Trim)
-        NoteLines       = $noteLines
-        UriKeys         = $uriKeys.ToArray()
-        Fields          = $fields.ToArray()
-        Values          = $values
-        PasskeyCount    = $passkeys
-        AttachmentCount = @($Item.attachments | Where-Object { $null -ne $_ }).Count
-        HasSshKey       = ($null -ne $Item.sshKey -and -not [string]::IsNullOrWhiteSpace([string]$Item.sshKey.privateKey))
+        Id                 = [string]$Item.id
+        Name               = $name
+        TitleKey           = Get-PasswordComparisonTitleKey -Title $name
+        MatchKey           = '{0}|{1}|{2}' -f (Get-PasswordComparisonTitleKey -Title $name), (Get-PasswordComparisonHash -Text $usernameKey), $primaryHost
+        TypeName           = $typeName
+        Folder             = $folder
+        Archived           = [bool]$isArchived
+        UsernameHash       = Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $username -Mode Trim)
+        PasswordHash       = Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $password -Mode Exact)
+        TotpHash           = Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $totp -Mode Totp)
+        NotesHash          = Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $notes -Mode Trim)
+        NoteLines          = Get-PasswordComparisonNoteLine -Notes $notes
+        UriKeys            = $uriKeys.ToArray()
+        Native             = $native
+        Labeled            = $labeled.ToArray()
+        All                = $all
+        PasskeyCount       = $passkeys
+        AttachmentCount    = @($Item.attachments | Where-Object { $null -ne $_ }).Count
+        HasSshKey          = ($null -ne $sshKey -and -not [string]::IsNullOrWhiteSpace([string]$sshKey.privateKey))
+        SshPublicKeyHash   = if ($null -ne $sshKey) { Get-PasswordComparisonSshKeyHash -PublicKey ([string]$sshKey.publicKey) } else { '' }
+        SshFingerprintHash = if ($null -ne $sshKey) { Get-PasswordComparisonHash -Text (ConvertTo-PasswordComparisonText -Value $sshKey.keyFingerprint -Mode Trim) } else { '' }
     }
 }
 
@@ -861,9 +996,15 @@ function Get-PasswordComparisonScore {
     if ($OpItem.PasswordHash -and $OpItem.PasswordHash -eq $Bitwarden.PasswordHash) { $score += 8 }
     if ($OpItem.UsernameHash -and $OpItem.UsernameHash -eq $Bitwarden.UsernameHash) { $score += 4 }
     if ($OpItem.TotpHash -and $OpItem.TotpHash -eq $Bitwarden.TotpHash) { $score += 4 }
+    if ($OpItem.SshPublicKeyHash -and $OpItem.SshPublicKeyHash -eq $Bitwarden.SshPublicKeyHash) { $score += 8 }
     if ($OpItem.NotesHash -and $OpItem.NotesHash -eq $Bitwarden.NotesHash) { $score += 2 }
     foreach ($url in $OpItem.Urls) {
         if ($url.Key -in $Bitwarden.UriKeys) { $score += 1; break }
+    }
+    # Field values anywhere on the candidate, so same-title cards, identities
+    # or notes pair up by their content.
+    foreach ($field in $OpItem.Fields) {
+        if ($field.Role -eq 'Other' -and (Test-PasswordComparisonValueSet -Field $field -Set $Bitwarden.All)) { $score += 2 }
     }
     $expected = $script:PasswordComparisonExpectedTypes[$OpItem.Category]
     if ($expected -and $Bitwarden.TypeName -in $expected) { $score += 1 }
@@ -1005,15 +1146,21 @@ function Test-PasswordComparisonField {
     .SYNOPSIS
         Is a 1Password field present in the Bitwarden item?
     .DESCRIPTION
-        Returns Field (a Bitwarden custom field with the same label holds the
-        value), Present (the value sits elsewhere: a native Bitwarden property
-        such as card number, identity or URI, another field, or a
-        "label: value" line in the notes), Differs (a same-label field holds
-        another value) or Missing.
+        Bitwarden fields and "label: value" note lines for the same label are
+        checked first: section-qualified names ("Security: PIN") before plain
+        ones ("PIN"). If any exist, the value must be in one of them; a match
+        elsewhere does not override a conflicting same-label field. Without a
+        same-label field, the value may sit in a native Bitwarden property
+        (card, identity, SSH key, URI, plain note line) or in a field whose
+        label matches no 1Password field (a renamed label).
+
+        Returns Field, Present, Differs or Missing.
     .PARAMETER Field
         1Password field digest.
     .PARAMETER Bitwarden
         Bitwarden item digest.
+    .PARAMETER Orphans
+        Values of Bitwarden fields whose label matches no 1Password field.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -1022,38 +1169,35 @@ function Test-PasswordComparisonField {
         [object]$Field,
 
         [Parameter(Mandatory = $true)]
-        [object]$Bitwarden
+        [object]$Bitwarden,
+
+        [Parameter(Mandatory = $false)]
+        [object]$Orphans
     )
 
-    $inValues = if ($Field.Kind -eq 'Otp') {
-        $Bitwarden.Values.Contains($Field.TotpHash)
+    $labelKey = $Field.Label.ToLowerInvariant()
+    $sectionKey = $Field.Section.ToLowerInvariant()
+    $named = @()
+    if ($sectionKey) {
+        $named = @($Bitwarden.Labeled | Where-Object {
+                $_.NameKey.Length -gt ($sectionKey.Length + $labelKey.Length) -and
+                $_.NameKey.StartsWith($sectionKey) -and
+                (Test-PasswordComparisonLabel -NameKey $_.NameKey -LabelKey $labelKey)
+            })
     }
-    elseif ($Field.Composite) {
-        @($Field.LooseHashes | Where-Object { -not $Bitwarden.Values.Contains($_) }).Count -eq 0
-    }
-    else {
-        @($Field.LooseHashes | Where-Object { $Bitwarden.Values.Contains($_) }).Count -gt 0
+    if ($named.Count -eq 0) {
+        $named = @($Bitwarden.Labeled | Where-Object { Test-PasswordComparisonLabel -NameKey $_.NameKey -LabelKey $labelKey })
     }
 
-    $labelKey = $Field.Label.ToLowerInvariant()
-    $named = @($Bitwarden.Fields | Where-Object {
-            $_.NameKey -eq $labelKey -or
-            ($_.NameKey.Length -gt $labelKey.Length -and $_.NameKey.EndsWith($labelKey) -and -not [char]::IsLetterOrDigit($_.NameKey[$_.NameKey.Length - $labelKey.Length - 1]))
-        })
     if ($named.Count -gt 0) {
-        $same = if ($Field.Kind -eq 'Otp') {
-            @($named | Where-Object { $_.TotpHash -eq $Field.TotpHash }).Count -gt 0
+        foreach ($entry in $named) {
+            $set = if ($Field.Composite) { $entry.Parts } else { $entry.Whole }
+            if (Test-PasswordComparisonValueSet -Field $Field -Set $set) { return 'Field' }
         }
-        elseif ($Field.Composite) {
-            $inValues
-        }
-        else {
-            @($named | Where-Object { $_.ExactHash -eq $Field.ExactHash -or $_.LooseHash -in $Field.LooseHashes }).Count -gt 0
-        }
-        if ($same -or $inValues) { return 'Field' }
         return 'Differs'
     }
-    if ($inValues) { return 'Present' }
+    if (Test-PasswordComparisonValueSet -Field $Field -Set $Bitwarden.Native) { return 'Present' }
+    if ($null -ne $Orphans -and (Test-PasswordComparisonValueSet -Field $Field -Set $Orphans)) { return 'Present' }
     return 'Missing'
 }
 
@@ -1109,13 +1253,21 @@ function Get-PasswordComparisonPairFinding {
     }
 
     if ($one.NotesHash -ne $bw.NotesHash) {
+        # Count line digests so a removed duplicate line still counts as lost.
+        $available = @{}
+        foreach ($line in $bw.NoteLines) { $available[$line] = 1 + [int]$available[$line] }
+        $lost = 0
+        foreach ($line in $one.NoteLines) {
+            if ([int]$available[$line] -gt 0) { $available[$line] = [int]$available[$line] - 1 }
+            else { $lost++ }
+        }
         if (-not $one.NotesHash) {
             & $add 'NotesDiffer' 'Bitwarden has notes, 1Password has none (extra fields may have been written there)' 'Info'
         }
         elseif (-not $bw.NotesHash) {
             & $add 'NotesDiffer' 'notes missing in Bitwarden' $null
         }
-        elseif (@($one.NoteLines | Where-Object { -not $bw.NoteLines.Contains($_) }).Count -eq 0) {
+        elseif ($lost -eq 0) {
             & $add 'NotesDiffer' 'Bitwarden notes contain the 1Password notes plus extra lines' 'Info'
         }
         else {
@@ -1129,6 +1281,23 @@ function Get-PasswordComparisonPairFinding {
         & $add 'UrlsMissing' ("{0} of {1} URL(s) missing: {2}" -f $missingUrls.Count, $one.Urls.Count, ($hosts -join ', ')) $null
     }
 
+    # The same SSH key when the public key (or else the fingerprint) matches;
+    # the private key itself may be stored in another format.
+    $sameSshKey = $null
+    if ($bw.HasSshKey) {
+        if ($one.SshPublicKeyHash -and $bw.SshPublicKeyHash) { $sameSshKey = $one.SshPublicKeyHash -eq $bw.SshPublicKeyHash }
+        elseif ($one.SshFingerprintHash -and $bw.SshFingerprintHash) { $sameSshKey = $one.SshFingerprintHash -eq $bw.SshFingerprintHash }
+    }
+
+    # Bitwarden fields whose label matches no 1Password field: a renamed label.
+    $labelKeys = @($one.Fields | ForEach-Object { $_.Label.ToLowerInvariant() } | Select-Object -Unique)
+    $orphans = New-PasswordComparisonValueSet
+    foreach ($entry in $bw.Labeled) {
+        $nameKey = $entry.NameKey
+        if (@($labelKeys | Where-Object { Test-PasswordComparisonLabel -NameKey $nameKey -LabelKey $_ }).Count -gt 0) { continue }
+        foreach ($mode in 'Trim', 'Loose', 'Totp') { $orphans.$mode.UnionWith($entry.Parts.$mode) }
+    }
+
     $missingFields = New-Object System.Collections.Generic.List[string]
     $differentFields = New-Object System.Collections.Generic.List[string]
     # Sections whose fields became Bitwarden custom fields (or did not
@@ -1137,9 +1306,12 @@ function Get-PasswordComparisonPairFinding {
     foreach ($field in $one.Fields) {
         if ($field.Derived -or $field.Role -eq 'Notes') { continue }
         if ($isLogin -and $field.Role -in @('Username', 'Password', 'Totp')) { continue }
-        if ($field.Kind -eq 'SshPrivateKey' -and $bw.HasSshKey) { continue }
         $label = if ($field.Section) { "$($field.Section) > $($field.Label)" } else { $field.Label }
-        $status = Test-PasswordComparisonField -Field $field -Bitwarden $bw
+        if ($field.Kind -eq 'SshPrivateKey' -and $null -ne $sameSshKey) {
+            if (-not $sameSshKey) { $differentFields.Add($label) }
+            continue
+        }
+        $status = Test-PasswordComparisonField -Field $field -Bitwarden $bw -Orphans $orphans
         switch ($status) {
             'Missing' { $missingFields.Add($label) }
             'Differs' { $differentFields.Add($label) }
@@ -1155,7 +1327,7 @@ function Get-PasswordComparisonPairFinding {
 
     $lostSections = @($customSections | Where-Object {
             $sectionKey = $_.ToLowerInvariant()
-            @($bw.Fields | Where-Object { $_.NameKey.Contains($sectionKey) }).Count -eq 0
+            @($bw.Labeled | Where-Object { $_.NameKey.Contains($sectionKey) }).Count -eq 0
         })
     if ($lostSections.Count -gt 0) {
         & $add 'SectionsFlattened' ("section name(s) not kept: {0}" -f ($lostSections -join ', ')) $null
@@ -1297,7 +1469,7 @@ function Get-BitwardenComparisonItem {
         default { throw "bw status reports '$($status[0].status)'; expected 'unlocked'." }
     }
     $server = [string]$status[0].serverUrl
-    if ($ServerUrl -and -not $server.TrimEnd('/').StartsWith($ServerUrl.TrimEnd('/'), [System.StringComparison]::OrdinalIgnoreCase)) {
+    if ($ServerUrl -and -not [string]::Equals($server.Trim().TrimEnd('/'), $ServerUrl.Trim().TrimEnd('/'), [System.StringComparison]::OrdinalIgnoreCase)) {
         throw "bw is configured for '$server', not '$ServerUrl'. Run 'bw logout', 'bw config server $ServerUrl' and log in again."
     }
 

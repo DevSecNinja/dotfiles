@@ -74,14 +74,25 @@ and the number of rows per finding type.
     `op item get - --include-archive`.
 3. Pairs items on title + primary username + first website host, then the rest
     on title alone. With duplicates, each 1Password item takes the candidate
-    with the most equal values and the pair is flagged `AmbiguousMatch`.
-4. Compares each pair. Values are normalized (line endings, surrounding
-    whitespace; for field values also case, spaces and dashes; for TOTP the
-    base32 secret of an `otpauth://` URI) and compared as SHA-256 digests. A
-    1Password field counts as present when its value is in a same-label custom
-    field, a native Bitwarden property (card, identity, SSH key, URI) or a
-    `label: value` line in the notes. Card expiry and dates are also tried in
-    the formats Bitwarden uses.
+    with the most equal values (login values, field values, SSH public key)
+    and the pair is flagged `AmbiguousMatch`.
+4. Compares each pair as SHA-256 digests of normalized values. Line endings
+    and surrounding whitespace are ignored everywhere. Case, spaces and dashes
+    are ignored only for card numbers and types, phone numbers, dates and
+    menus, so secrets are compared exactly. TOTP compares the base32 secret,
+    so an `otpauth://` URI and a bare spaced secret are equal. Card expiry and
+    dates are also tried in the formats Bitwarden uses.
+5. For each 1Password field, Bitwarden custom fields and `label: value` note
+    lines with the same label are checked first, section-qualified names
+    (`Security: PIN`) before plain ones (`PIN`). If such a field exists, the
+    value must be in it, otherwise it is `FieldValueDiffers`. Without one, the
+    value may sit in a native Bitwarden property (card, identity, SSH key,
+    URI, a plain note line) or in a field whose label matches no 1Password
+    field (a renamed label); otherwise it is `FieldMissing`.
+6. SSH keys are the same when the public key (without its comment) or else
+    the fingerprint matches, because Bitwarden may store the private key in
+    another format. Notes count repeated lines, so a dropped duplicate line is
+    a real difference.
 
 ## Safety
 
@@ -90,6 +101,8 @@ and the number of rows per finding type.
     the environment, never on a command line.
 - No value, digest or CLI stdout is printed or written. Findings only say
     "differs" or "missing" and name titles, labels, hosts and counts.
+- `ServerUrl` must equal the configured `bw` server (a trailing slash is
+    ignored), so a lookalike host is refused.
 - Every `op`/`bw` call's exit code is checked, with a clear message for a
     1Password approval timeout or dismissal, a signed-out `op`, a locked vault
     or expired `BW_SESSION`, and an unreachable server.

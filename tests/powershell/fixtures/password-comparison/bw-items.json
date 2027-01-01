@@ -137,7 +137,7 @@
   {
     "object": "item", "id": "bwssh", "organizationId": null, "folderId": "folder-private", "type": 5, "reprompt": 0,
     "name": "Deploy key", "notes": null, "favorite": false,
-    "sshKey": { "privateKey": "SENTINEL-private-pkcs8", "publicKey": "ssh-ed25519 AAAAFIXTURE", "keyFingerprint": "SHA256:FIXTURE" },
+    "sshKey": { "privateKey": "SENTINEL-pk", "publicKey": "ssh-ed25519 AAAAFIXTURE", "keyFingerprint": "SHA256:FIXTURE" },
     "collectionIds": []
   },
   {
