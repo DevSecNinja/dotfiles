@@ -133,6 +133,12 @@ $script:PasswordMigrationIdentityFieldIds = @{
     DRIVER_LICENSE         = @('fullname', 'number', 'state', 'country', 'address')
     SOCIAL_SECURITY_NUMBER = @('name', 'number')
 }
+# Full-name fields that Bitwarden splits into first and last name.
+$script:PasswordMigrationSplitNameFieldIds = @{
+    PASSPORT               = @('fullname')
+    DRIVER_LICENSE         = @('fullname')
+    SOCIAL_SECURITY_NUMBER = @('name')
+}
 
 function Invoke-PasswordMigrationNative {
     <#
@@ -495,6 +501,9 @@ function ConvertTo-BitwardenTotpShape {
     $secret = $key
     if ($key.StartsWith('otpauth://')) {
         $rest = $key.Substring(10)
+        # Bitwarden reads only the path and query; a #fragment is ignored.
+        $hash = $rest.IndexOf('#')
+        if ($hash -ge 0) { $rest = $rest.Substring(0, $hash) }
         $queryText = ''
         $questionMark = $rest.IndexOf('?')
         if ($questionMark -ge 0) { $queryText = $rest.Substring($questionMark + 1); $rest = $rest.Substring(0, $questionMark) }
@@ -692,7 +701,20 @@ function Get-PasswordMigrationFinding {
             elseif ($category -eq 'SSH_KEY' -and $id -eq 'public_key') { $limitKey = 'SshPublicKey'; $what = 'SSH public key' }
             elseif ($category -eq 'SSH_KEY' -and $id -eq 'fingerprint') { $limitKey = 'SshFingerprint'; $what = 'SSH key fingerprint' }
             elseif ($category -eq 'CREDIT_CARD' -and $id -in $script:PasswordMigrationCardFieldIds) { $limitKey = 'CardField'; $what = "card field '$label'" }
-            elseif ($script:PasswordMigrationIdentityFieldIds.ContainsKey($category) -and $id -in $script:PasswordMigrationIdentityFieldIds[$category]) { $limitKey = 'IdentityField'; $what = "identity field '$label'" }
+            elseif ($script:PasswordMigrationIdentityFieldIds.ContainsKey($category) -and $id -in $script:PasswordMigrationIdentityFieldIds[$category]) {
+                $limitKey = 'IdentityField'; $what = "identity field '$label'"
+                if ($id -in $script:PasswordMigrationSplitNameFieldIds[$category]) {
+                    # Bitwarden splits a full name into first name and the rest
+                    # (split_whitespace); each part has its own limit.
+                    $parts = @(([string]$field.value).Trim() -split '\s+' | Where-Object { $_ })
+                    if ($parts.Count -gt 1) {
+                        $first = $parts[0]
+                        $last = $parts[1..($parts.Count - 1)] -join ' '
+                        $value = if ((Get-PasswordMigrationUtf8Length -Value $first) -ge (Get-PasswordMigrationUtf8Length -Value $last)) { $first } else { $last }
+                        $what = "identity field '$label' (longest name part)"
+                    }
+                }
+            }
             else {
                 # Anything else becomes a Bitwarden custom field: label and value.
                 & $checkLength "field name '$($label.Substring(0, [math]::Min(40, $label.Length)))'" $label 'FieldName'

@@ -407,6 +407,7 @@ Describe 'Get-PasswordMigrationFinding edge cases' {
         @{ Case = 'defaults dropped'; Value = 'otpauth://totp/jane?secret=JBSW%20Y3DP&period=30&digits=6&algorithm=SHA1'; Expected = 35 }
         @{ Case = 'last repeated parameter'; Value = ('otpauth://totp/jane?secret=JBSWY3DPEHPK3PXP&issuer=a&issuer=' + ('i' * 330)); Expected = 712 }
         @{ Case = 'accountless'; Value = ('otpauth://totp?secret=JBSWY3DPEHPK3PXP&issuer=' + ('i' * 641)); Expected = 687 }
+        @{ Case = 'fragment ignored'; Value = ('otpauth://totp/jane?secret=JBSWY3DPEHPK3PXP&issuer=a#' + ('i' * 330)); Expected = 54 }
         @{ Case = 'steam'; Value = 'steam://ABCDEFGH'; Expected = 16 }
     ) {
         $shape = InModuleScope DotfilesHelpers -Parameters @{ Value = $Value } { ConvertTo-BitwardenTotpShape -Value $Value }
@@ -437,6 +438,18 @@ Describe 'Get-PasswordMigrationFinding edge cases' {
         }
         $findings = @(InModuleScope DotfilesHelpers -Parameters @{ Item = $item } { Get-PasswordMigrationFinding -Item $Item -Target Bitwarden })
         $findings.Detail | Should -Be @("identity field 'number' 700 bytes > 687 (limit 1,000 encrypted chars)")
+    }
+
+    It 'measures a document full name per part, as Bitwarden splits it' {
+        $item = [pscustomobject]@{
+            id = 'x'; title = 'Passport'; category = 'PASSPORT'; vault = [pscustomobject]@{ name = 'Private' }
+            fields = @([pscustomobject]@{ id = 'fullname'; type = 'STRING'; label = 'full name'; value = ('a' * 350) + ' ' + ('b' * 350) })
+        }
+        @(InModuleScope DotfilesHelpers -Parameters @{ Item = $item } { Get-PasswordMigrationFinding -Item $Item -Target Bitwarden }).Count | Should -Be 0
+
+        $item.fields[0].value = ('a' * 10) + ' ' + ('b' * 350) + ' ' + ('c' * 350)
+        $findings = @(InModuleScope DotfilesHelpers -Parameters @{ Item = $item } { Get-PasswordMigrationFinding -Item $Item -Target Bitwarden })
+        $findings.Detail | Should -Be @("identity field 'full name' (longest name part) 701 bytes > 687 (limit 1,000 encrypted chars)")
     }
 
     It 'applies the TOTP limit to the first one-time password on any item type' {
