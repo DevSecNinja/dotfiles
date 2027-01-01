@@ -30,9 +30,14 @@ BeforeAll {
         $text = [System.IO.File]::ReadAllText((Join-Path $script:FixtureDir $Name))
         # Long values are generated here so the fixture stays readable.
         return $text.Replace('{{NOTES_8912}}', ('n' * 8912)).
+        Replace('{{NOTES_7100}}', ('m' * 7100)).
         Replace('{{FIELD_4000}}', ('v' * 4000)).
-        Replace('{{SSH_4000}}', ('k' * 4000))
+        Replace('{{SSH_4000}}', ('k' * 4000)).
+        Replace('{{PFX_BASE64}}', $script:PfxBase64)
     }
+
+    # A 3,000-byte binary blob as base64 (4,000 chars), like a PFX in a field.
+    $script:PfxBase64 = [Convert]::ToBase64String([byte[]](0..2999 | ForEach-Object { ($_ * 7 + 13) % 256 }))
 
     # Routes a mocked op call to a canned result, based on its arguments.
     function script:Get-OpResponse {
@@ -232,9 +237,16 @@ Describe 'Test-PasswordMigration against fixture vaults' {
     }
 
     It 'flags <Title> for <Target>: <Rule> (<Severity>)' -ForEach @(
-        @{ Target = 'Bitwarden'; Title = 'Long notes'; Rule = 'Field too long'; Severity = 'Error'; Detail = 'notes 8,912 bytes > 7,439' }
+        @{ Target = 'Bitwarden'; Title = 'Long notes'; Rule = 'Field too long'; Severity = 'Error'; Detail = 'notes 8,912 bytes > 7,439 (limit 10,000 encrypted chars)' }
         @{ Target = 'Bitwarden'; Title = 'Recovery codes'; Rule = 'Field too long'; Severity = 'Error'; Detail = "field 'recovery codes' value 4,000 bytes > 3,695" }
         @{ Target = 'Bitwarden'; Title = 'Deploy key'; Rule = 'Field too long'; Severity = 'Error'; Detail = 'SSH private key 4,000 bytes > 3,695' }
+        @{ Target = 'Bitwarden'; Title = 'Client certificate'; Rule = 'Field too long'; Severity = 'Error'; Detail = "field 'client.pfx' value 4,000 bytes > 3,695 (limit 5,000 encrypted chars); looks like base64/PEM data (a PFX or certificate?): move it to a file attachment" }
+        @{ Target = 'Bitwarden'; Title = 'Near limit notes'; Rule = 'Field near limit'; Severity = 'Warning'; Detail = 'notes 7,100 bytes, near the 7,439 limit (safe up to 6,992)' }
+        @{ Target = 'Bitwarden'; Title = 'Tax return'; Rule = 'Item skipped by importer'; Severity = 'Error'; Detail = 'only file attachments: the importer ignores files, so the item is skipped' }
+        @{ Target = 'Bitwarden'; Title = 'Legacy DSA key'; Rule = 'Item skipped by importer'; Severity = 'Error'; Detail = "SSH key type 'ssh-dss' can't be converted" }
+        @{ Target = 'Bitwarden'; Title = 'Recovery codes'; Rule = 'File attachments dropped'; Severity = 'Warning'; Detail = '1 file attachment(s) dropped: the importer ignores files' }
+        @{ Target = 'Bitwarden'; Title = 'Two codes'; Rule = 'Extra one-time passwords dropped'; Severity = 'Info'; Detail = '2 one-time passwords' }
+        @{ Target = 'Bitwarden'; Title = 'Archived login'; Rule = 'Archived item imported as active'; Severity = 'Info'; Detail = 'archived in 1Password' }
         @{ Target = 'ApplePasswords'; Title = 'Recovery codes'; Rule = 'Custom fields dropped'; Severity = 'Warning'; Detail = "1 custom field(s) dropped: 'recovery codes'" }
         @{ Target = 'ApplePasswords'; Title = 'Recovery codes'; Rule = 'File attachments dropped'; Severity = 'Warning'; Detail = '1 file attachment(s)' }
         @{ Target = 'ApplePasswords'; Title = 'Recovery codes'; Rule = 'Extra websites dropped'; Severity = 'Info'; Detail = '2 websites' }
@@ -245,6 +257,9 @@ Describe 'Test-PasswordMigration against fixture vaults' {
         @{ Target = 'ApplePasswords'; Title = 'Deploy key'; Rule = 'Item type not supported'; Severity = 'Warning'; Detail = 'SSH Key' }
         @{ Target = 'ApplePasswords'; Title = 'Home Wi-Fi'; Rule = 'Item type not supported'; Severity = 'Warning'; Detail = 'Wireless Router' }
         @{ Target = 'ApplePasswords'; Title = 'Two codes'; Rule = 'Multiple one-time passwords'; Severity = 'Info'; Detail = '2 one-time passwords' }
+        @{ Target = 'ApplePasswords'; Title = 'Client certificate'; Rule = 'Custom fields dropped'; Severity = 'Warning'; Detail = "'client.pfx'" }
+        @{ Target = 'ApplePasswords'; Title = 'Legacy DSA key'; Rule = 'Item type not supported'; Severity = 'Warning'; Detail = 'SSH Key' }
+        @{ Target = 'ApplePasswordsCsv'; Title = 'Near limit notes'; Rule = 'Item type not supported'; Severity = 'Error'; Detail = 'Secure Note' }
         @{ Target = 'ApplePasswordsCsv'; Title = 'Tax return'; Rule = 'Item type not supported'; Severity = 'Error'; Detail = 'not exported to CSV: Document' }
         @{ Target = 'ApplePasswordsCsv'; Title = 'Recovery codes'; Rule = 'Custom fields dropped'; Severity = 'Warning'; Detail = 'custom field' }
         @{ Target = 'ApplePasswordsCsv'; Title = 'Recovery codes'; Rule = 'File attachments dropped'; Severity = 'Warning'; Detail = 'attachment' }
@@ -264,9 +279,18 @@ Describe 'Test-PasswordMigration against fixture vaults' {
     }
 
     It 'reports exactly the expected number of findings per target' {
-        @($script:Findings | Where-Object Target -EQ 'Bitwarden').Count | Should -Be 3
-        @($script:Findings | Where-Object Target -EQ 'ApplePasswords').Count | Should -Be 10
-        @($script:Findings | Where-Object Target -EQ 'ApplePasswordsCsv').Count | Should -Be 14
+        @($script:Findings | Where-Object Target -EQ 'Bitwarden').Count | Should -Be 10
+        @($script:Findings | Where-Object Target -EQ 'ApplePasswords').Count | Should -Be 13
+        @($script:Findings | Where-Object Target -EQ 'ApplePasswordsCsv').Count | Should -Be 17
+    }
+
+    It 'only suggests an attachment for values that look like base64 or PEM' {
+        @($script:Findings | Where-Object { $_.Detail -like '*file attachment*' -and $_.Rule -like 'Field*' }).Title | Should -Be @('Client certificate')
+    }
+
+    It 'reports the item state on every finding' {
+        @($script:Findings | Where-Object Title -EQ 'Archived login').State | Select-Object -Unique | Should -Be 'ARCHIVED'
+        @($script:Findings | Where-Object Title -NE 'Archived login').State | Select-Object -Unique | Should -Be 'ACTIVE'
     }
 
     It 'reports nothing for items that migrate cleanly' {
@@ -277,13 +301,14 @@ Describe 'Test-PasswordMigration against fixture vaults' {
         $everything = ($script:Host6 | ForEach-Object { if ($_.PSObject.TypeNames -contains 'DotfilesHelpers.PasswordMigrationFinding') { $_ | ConvertTo-Json -Compress } else { "$_" } }) -join "`n"
         $everything | Should -Not -Match $script:Sentinel
         $everything | Should -Not -Match 'FIXTURESECRETDONOTPRINT'
-        $everything | Should -Not -Match 'nnnnnnnnnn|vvvvvvvvvv|kkkkkkkkkk'
+        $everything | Should -Not -Match 'nnnnnnnnnn|vvvvvvvvvv|kkkkkkkkkk|mmmmmmmmmm'
+        $everything | Should -Not -Match ([regex]::Escape($script:PfxBase64.Substring(0, 40)))
     }
 
     It 'prints a summary with a count per target and rule' {
-        $script:HostText | Should -Match 'Checked 13 item\(s\)'
-        $script:HostText | Should -Match 'Bitwarden\s+Error\s+Field too long\s+3\s+3'
-        $script:HostText | Should -Match 'ApplePasswords\s+Warning\s+Item type not supported\s+4\s+4'
+        $script:HostText | Should -Match 'Checked 17 item\(s\), 1 archived'
+        $script:HostText | Should -Match 'Bitwarden\s+Error\s+Field too long\s+4\s+4'
+        $script:HostText | Should -Match 'ApplePasswords\s+Warning\s+Item type not supported\s+6\s+6'
     }
 
     It 'reads each vault with one item list piped into one batched item get' {
@@ -345,10 +370,17 @@ Describe 'Test-PasswordMigration options and error paths' {
         @($script:OpCalls | Where-Object { ($_.Args -join ' ') -like 'item *' }).Count | Should -Be 0
     }
 
-    It 'passes --include-archive to item list and item get with -IncludeArchive' {
-        $null = Test-PasswordMigration -Target Bitwarden -IncludeArchive -NoSummary
+    It 'reads archived items by default, because Credential Exchange exports them' {
+        $null = Test-PasswordMigration -Target Bitwarden -NoSummary
+        $itemCalls = @($script:OpCalls | Where-Object { ($_.Args -join ' ') -like 'item *' })
+        $itemCalls.Count | Should -BeGreaterThan 0
+        foreach ($call in $itemCalls) { $call.Args | Should -Contain '--include-archive' }
+    }
+
+    It 'skips archived items with -ExcludeArchive' {
+        $null = Test-PasswordMigration -Target Bitwarden -ExcludeArchive -NoSummary
         foreach ($call in @($script:OpCalls | Where-Object { ($_.Args -join ' ') -like 'item *' })) {
-            $call.Args | Should -Contain '--include-archive'
+            $call.Args | Should -Not -Contain '--include-archive'
         }
     }
 

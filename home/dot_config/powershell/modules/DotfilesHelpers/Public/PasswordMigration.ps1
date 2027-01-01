@@ -31,6 +31,14 @@ $script:PasswordMigrationTargets = [ordered]@{
     #   CipherCardModel.cs             every field 1000
     #   CipherIdentityModel.cs         every field 1000
     # See also https://github.com/bitwarden/ios/issues/3017
+    #
+    # What the client-side importer silently drops or skips comes from
+    # bitwarden/sdk-internal crates/bitwarden-exporters/src/cxf/import.rs
+    # (a5379a25): no "file" credential handling (attachments dropped; a
+    # file-only item yields no cipher and is skipped), only the first TOTP is
+    # kept, an SSH key it cannot convert (not Ed25519, RSA or ECDSA) is skipped,
+    # and archive state is not mapped. The 1Password phone export includes
+    # archived items (owner's migration test, 2027-01-01).
     Bitwarden         = @{
         Route           = '1Password for iOS Credential Exchange -> Bitwarden'
         # Maximum length of the *encrypted* string (EncString type 2), per field.
@@ -49,8 +57,18 @@ $script:PasswordMigrationTargets = [ordered]@{
             CardField      = 1000
             IdentityField  = 1000
         }
+        # Values above this share of the plaintext maximum are flagged as near
+        # the limit: the owner's import test found ~7,000 bytes of notes and
+        # ~3,500 bytes of secrets safe (0.94 of 7,439 and 3,695).
+        SafeRatio       = 0.94
+        SshKeyTypes     = @('ssh-ed25519', 'ssh-rsa', 'ecdsa-sha2-nistp256', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521')
         Rules           = [ordered]@{
-            FieldTooLong = 'Error'
+            FieldTooLong      = 'Error'
+            ItemSkipped       = 'Error'
+            FieldNearLimit    = 'Warning'
+            Attachments       = 'Warning'
+            ExtraOtp          = 'Info'
+            ArchivedAsActive  = 'Info'
         }
     }
 
@@ -118,6 +136,10 @@ $script:PasswordMigrationRuleNames = @{
     Passkey             = 'Passkey not transferred'
     OtpViaCsv           = 'One-time password via CSV'
     DuplicateWebsite    = 'Duplicate website'
+    ItemSkipped         = 'Item skipped by importer'
+    FieldNearLimit      = 'Field near limit'
+    ExtraOtp            = 'Extra one-time passwords dropped'
+    ArchivedAsActive    = 'Archived item imported as active'
 }
 
 # 1Password field ids that Bitwarden's Credential Exchange importer maps to
@@ -544,6 +566,28 @@ function ConvertTo-BitwardenTotpShape {
     return $shape
 }
 
+function Test-PasswordMigrationBlob {
+    <#
+    .SYNOPSIS
+        True when a value looks like a base64 or PEM blob (a PFX, a certificate).
+    .PARAMETER Value
+        Field value; only its shape is inspected.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
+        [string]$Value
+    )
+
+    if ($Value -match '-----BEGIN [A-Z0-9 ]+-----') { return $true }
+    $compact = $Value -replace '\s', ''
+    # Real base64 of this size always mixes upper case, lower case and digits.
+    return ($compact.Length -ge 256 -and $compact -cmatch '^[A-Za-z0-9+/_\-]+={0,2}$' -and
+        $compact -cmatch '[A-Z]' -and $compact -cmatch '[a-z]' -and $compact -match '[0-9]')
+}
+
 function Get-BitwardenMaxPlaintextLength {
     <#
     .SYNOPSIS
@@ -633,6 +677,7 @@ function Get-PasswordMigrationFinding {
     $websites = @($urls | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_.href) })
     $files = @($Item.files | Where-Object { $null -ne $_ })
     $isLoginLike = $category -in @('LOGIN', 'PASSWORD')
+    $state = if ([string]::IsNullOrWhiteSpace([string]$Item.state)) { 'ACTIVE' } else { ([string]$Item.state).ToUpperInvariant() }
 
     $newFinding = {
         param([string]$RuleId, [string]$Detail)
@@ -643,6 +688,7 @@ function Get-PasswordMigrationFinding {
             Title      = [string]$Item.title
             Vault      = $vaultName
             Category   = $categoryName
+            State      = $state
             Rule       = $script:PasswordMigrationRuleNames[$RuleId]
             Detail     = $Detail
             ItemId     = [string]$Item.id
@@ -664,10 +710,20 @@ function Get-PasswordMigrationFinding {
             $bytes = Get-PasswordMigrationUtf8Length -Value $Value
             if ($bytes -eq 0) { return }
             $max = Get-BitwardenMaxPlaintextLength -EncryptedLimit $limits[$LimitKey]
+            $safe = [int][math]::Floor($max * $definition.SafeRatio)
+            # Free-text values holding a base64 or PEM blob (a PFX, a
+            # certificate) are the usual oversized case; a file fits better.
+            $hint = ''
+            if ($LimitKey -in @('FieldValue', 'LoginPassword', 'Notes') -and (Test-PasswordMigrationBlob -Value ([string]$Value))) {
+                $hint = '; looks like base64/PEM data (a PFX or certificate?): move it to a file attachment'
+            }
+            # Invariant culture: the same text (8,912) on every machine.
+            $culture = [System.Globalization.CultureInfo]::InvariantCulture
             if ($bytes -gt $max) {
-                # Invariant culture: the same text (8,912) on every machine.
-                $detail = [string]::Format([System.Globalization.CultureInfo]::InvariantCulture, '{0} {1:N0} bytes > {2:N0} (limit {3:N0} encrypted chars)', $What, $bytes, $max, $limits[$LimitKey])
-                & $newFinding 'FieldTooLong' $detail
+                & $newFinding 'FieldTooLong' ([string]::Format($culture, '{0} {1:N0} bytes > {2:N0} (limit {3:N0} encrypted chars){4}', $What, $bytes, $max, $limits[$LimitKey], $hint))
+            }
+            elseif ($rules.Contains('FieldNearLimit') -and $bytes -gt $safe) {
+                & $newFinding 'FieldNearLimit' ([string]::Format($culture, '{0} {1:N0} bytes, near the {2:N0} limit (safe up to {3:N0}){4}', $What, $bytes, $max, $safe, $hint))
             }
         }
 
@@ -723,6 +779,38 @@ function Get-PasswordMigrationFinding {
         }
     }
 
+    if ($rules.Contains('ItemSkipped')) {
+        # Content the Credential Exchange importer can turn into a cipher.
+        $hasContent = $websites.Count -gt 0 -or @($fields | Where-Object { (Get-PasswordMigrationUtf8Length -Value $_.value) -gt 0 }).Count -gt 0
+        if (-not $hasContent) {
+            $detail = if ($files.Count -gt 0) {
+                'only file attachments: the importer ignores files, so the item is skipped'
+            }
+            else {
+                'no content besides the title: the importer creates no item'
+            }
+            & $newFinding 'ItemSkipped' $detail
+        }
+        elseif ($rules.Contains('Attachments') -and $files.Count -gt 0) {
+            & $newFinding 'Attachments' ("{0} file attachment(s) dropped: the importer ignores files" -f $files.Count)
+        }
+
+        if ($category -eq 'SSH_KEY') {
+            $publicKey = @($fields | Where-Object { $_.id -eq 'public_key' } | Select-Object -First 1)
+            $keyType = if ($publicKey.Count -gt 0) { (([string]$publicKey[0].value).Trim() -split '\s+')[0] } else { '' }
+            if ($keyType -ne '' -and $keyType -notin $definition.SshKeyTypes) {
+                & $newFinding 'ItemSkipped' "SSH key type '$keyType' can't be converted (Ed25519, RSA or ECDSA only): the importer skips the key"
+            }
+        }
+
+        if ($rules.Contains('ExtraOtp') -and $otpFields.Count -gt 1) {
+            & $newFinding 'ExtraOtp' ("{0} one-time passwords; the importer keeps only the first code" -f $otpFields.Count)
+        }
+        if ($rules.Contains('ArchivedAsActive') -and $state -eq 'ARCHIVED') {
+            & $newFinding 'ArchivedAsActive' 'archived in 1Password; Credential Exchange includes it and Bitwarden imports it as an active item'
+        }
+    }
+
     if ($rules.Contains('UnsupportedCategory') -and -not ($category -in $definition.SupportedCategories)) {
         $detail = if ($Target -eq 'ApplePasswordsCsv') {
             "item type not exported to CSV: $categoryName (1Password CSV has Login and Password items only)"
@@ -743,7 +831,8 @@ function Get-PasswordMigrationFinding {
         & $newFinding 'CustomFields' ("{0} custom field(s) dropped: {1}" -f $customFields.Count, $labels)
     }
 
-    if ($rules.Contains('Attachments') -and $files.Count -gt 0) {
+    # Bitwarden reports attachments in its own block above, for every item type.
+    if ($rules.Contains('Attachments') -and -not $rules.Contains('ItemSkipped') -and $files.Count -gt 0) {
         & $newFinding 'Attachments' ("{0} file attachment(s) dropped" -f $files.Count)
     }
 
@@ -961,15 +1050,17 @@ function Test-PasswordMigration {
     .DESCRIPTION
         Reads the selected vaults with the 1Password CLI, in memory only, and
         checks every item against the rules of each target. Outputs one object
-        per problem (Target, Severity, Title, Vault, Category, Rule, Detail,
-        ItemId) and prints a count per target and rule. Secret values are only
+        per problem (Target, Severity, Title, Vault, Category, State, Rule,
+        Detail, ItemId) and prints a count per target and rule. Archived items
+        are checked too, because Credential Exchange exports them. Secret values are only
         measured, never printed or written anywhere, and nothing in 1Password
         is changed.
 
         Targets:
           Bitwarden          1Password for iOS Credential Exchange -> Bitwarden.
-                             Flags values over the server's encrypted length
-                             limits, which fail the whole import with HTTP 400.
+                             Flags values over (or near) the server's encrypted
+                             length limits, which fail the whole import with
+                             HTTP 400, and items or data the importer skips.
           ApplePasswords     1Password for iOS/iPadOS 26+ Credential Exchange
                              -> Apple Passwords.
           ApplePasswordsCsv  1Password desktop CSV export -> Apple Passwords
@@ -984,8 +1075,9 @@ function Test-PasswordMigration {
         One or more of Bitwarden, ApplePasswords, ApplePasswordsCsv.
     .PARAMETER Vault
         Vault names or ids to check. Defaults to every vault the account sees.
-    .PARAMETER IncludeArchive
-        Also check archived items.
+    .PARAMETER ExcludeArchive
+        Skip archived items. By default they are checked, because the
+        1Password Credential Exchange export includes them.
     .PARAMETER TimeoutSeconds
         Per op call, including the time to approve the 1Password prompt.
     .PARAMETER NoSummary
@@ -1008,7 +1100,7 @@ function Test-PasswordMigration {
         [string[]]$Vault,
 
         [Parameter(Mandatory = $false)]
-        [switch]$IncludeArchive,
+        [switch]$ExcludeArchive,
 
         [Parameter(Mandatory = $false)]
         [ValidateRange(10, 86400)]
@@ -1022,7 +1114,7 @@ function Test-PasswordMigration {
     $Target = @($Target | Select-Object -Unique)
 
     $opPath = Get-PasswordMigrationOpPath
-    $items = @(Get-PasswordMigrationVaultItem -OpPath $opPath -Vault $Vault -IncludeArchive:$IncludeArchive -TimeoutSeconds $TimeoutSeconds)
+    $items = @(Get-PasswordMigrationVaultItem -OpPath $opPath -Vault $Vault -IncludeArchive:(-not $ExcludeArchive) -TimeoutSeconds $TimeoutSeconds)
 
     $findings = New-Object System.Collections.Generic.List[object]
     $index = 0
@@ -1054,6 +1146,7 @@ function Test-PasswordMigration {
                         Title      = [string]$member.Item.title
                         Vault      = [string]$member.Item.vault.name
                         Category   = Format-PasswordMigrationCategory -Category ([string]$member.Item.category)
+                        State      = if ([string]::IsNullOrWhiteSpace([string]$member.Item.state)) { 'ACTIVE' } else { ([string]$member.Item.state).ToUpperInvariant() }
                         Rule       = $script:PasswordMigrationRuleNames['DuplicateWebsite']
                         Detail     = "shares website '$($group.Name)' with $($group.Count - 1) other item(s); Apple may skip later rows"
                         ItemId     = [string]$member.Item.id
@@ -1067,7 +1160,8 @@ function Test-PasswordMigration {
 
     if (-not $NoSummary) {
         Write-Host ''
-        Write-Host ("Checked {0} item(s) for: {1}" -f $items.Count, ($Target -join ', '))
+        $archived = @($items | Where-Object { [string]$_.state -eq 'ARCHIVED' }).Count
+        Write-Host ("Checked {0} item(s), {1} archived, for: {2}" -f $items.Count, $archived, ($Target -join ', '))
         if ($sorted.Count -eq 0) {
             Write-Host '[OK] No problems found.'
         }

@@ -177,3 +177,64 @@
   ],
   "urls": [{ "label": "website", "primary": true, "href": "https://clean.example.com" }]
 }
+{
+  "id": "itemarchived0000000000001",
+  "title": "Archived login",
+  "version": 1,
+  "vault": { "id": "vaultprivate00000000000001", "name": "Private" },
+  "category": "LOGIN",
+  "state": "ARCHIVED",
+  "last_edited_by": "userfixture000000000000001",
+  "created_at": "2025-01-01T00:00:00Z",
+  "updated_at": "2025-06-01T00:00:00Z",
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "fixture-user" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "FIXTURE-SECRET-DO-NOT-PRINT" }
+  ],
+  "urls": [{ "label": "website", "primary": true, "href": "https://archived.example.com" }]
+}
+{
+  "id": "itempfx00000000000000001",
+  "title": "Client certificate",
+  "version": 1,
+  "vault": { "id": "vaultprivate00000000000001", "name": "Private" },
+  "category": "LOGIN",
+  "last_edited_by": "userfixture000000000000001",
+  "created_at": "2025-01-01T00:00:00Z",
+  "updated_at": "2025-06-01T00:00:00Z",
+  "sections": [{ "id": "certsection", "label": "Certificate" }],
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "fixture-user" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "FIXTURE-SECRET-DO-NOT-PRINT" },
+    { "id": "pfxfield", "section": { "id": "certsection", "label": "Certificate" }, "type": "CONCEALED", "label": "client.pfx", "value": "{{PFX_BASE64}}" }
+  ],
+  "urls": [{ "label": "website", "primary": true, "href": "https://vpn.example.com" }]
+}
+{
+  "id": "itemnearlimit000000000001",
+  "title": "Near limit notes",
+  "version": 1,
+  "vault": { "id": "vaultprivate00000000000001", "name": "Private" },
+  "category": "SECURE_NOTE",
+  "last_edited_by": "userfixture000000000000001",
+  "created_at": "2025-01-01T00:00:00Z",
+  "updated_at": "2025-06-01T00:00:00Z",
+  "fields": [
+    { "id": "notesPlain", "type": "STRING", "purpose": "NOTES", "label": "notesPlain", "value": "{{NOTES_7100}}" }
+  ]
+}
+{
+  "id": "itemdsakey000000000000001",
+  "title": "Legacy DSA key",
+  "version": 1,
+  "vault": { "id": "vaultprivate00000000000001", "name": "Private" },
+  "category": "SSH_KEY",
+  "last_edited_by": "userfixture000000000000001",
+  "created_at": "2025-01-01T00:00:00Z",
+  "updated_at": "2025-06-01T00:00:00Z",
+  "fields": [
+    { "id": "private_key", "type": "SSHKEY", "label": "private key", "value": "FIXTURE-SECRET-DO-NOT-PRINT" },
+    { "id": "public_key", "type": "STRING", "label": "public key", "value": "ssh-dss AAAAFIXTURE fixture@example" },
+    { "id": "fingerprint", "type": "STRING", "label": "fingerprint", "value": "SHA256:fixture-dsa" }
+  ]
+}

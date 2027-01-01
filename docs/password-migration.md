@@ -20,7 +20,7 @@ Test-PasswordMigration | Format-Table Target, Severity, Title, Vault, Rule, Deta
 Test-PasswordMigration -Target ApplePasswordsCsv -Vault Private | Where-Object Severity -eq 'Error'
 
 # Keep the findings for a closer look (titles and rule text only, no secrets)
-$findings = Test-PasswordMigration -Target Bitwarden, ApplePasswords, ApplePasswordsCsv -IncludeArchive
+$findings = Test-PasswordMigration -Target Bitwarden, ApplePasswords, ApplePasswordsCsv
 $findings | Group-Object Title | Sort-Object Count -Descending
 ```
 
@@ -28,12 +28,12 @@ $findings | Group-Object Title | Sort-Object Count -Descending
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `-Target`         | `Bitwarden`, `ApplePasswords`, `ApplePasswordsCsv`. Default: first two.                                                      |
 | `-Vault`          | Vault names or ids. Default: every vault the signed-in account can see. A name shared by two vaults is refused; pass the id. |
-| `-IncludeArchive` | Also check archived items (`op` skips them by default).                                                                      |
+| `-ExcludeArchive` | Skip archived items. By default they are checked: the 1Password Credential Exchange export includes them.                    |
 | `-TimeoutSeconds` | Per `op` call, including time to approve the prompt. Default 600.                                                            |
 | `-NoSummary`      | Skip the count per target and rule printed at the end.                                                                       |
 
-Each finding has `Target`, `Severity`, `Title`, `Vault`, `Category`, `Rule`,
-`Detail` and `ItemId`. Severity means:
+Each finding has `Target`, `Severity`, `Title`, `Vault`, `Category`, `State`
+(`ACTIVE` or `ARCHIVED`), `Rule`, `Detail` and `ItemId`. Severity means:
 
 - **Error**: the import fails, or the item is not transferred at all.
 - **Warning**: the item arrives, but data on it is lost.
@@ -44,8 +44,10 @@ Each finding has `Target`, `Severity`, `Title`, `Vault`, `Category`, `Rule`,
 1. `op --version` (must be 2.x) and `op vault list --format json`. The first
     call that needs your account triggers the 1Password approval prompt; the
     rest reuse it.
-2. Per vault, `op item list --vault <id> --format json` piped into one
-    `op item get - --format json`, so every item is read in a single batch.
+2. Per vault, `op item list --vault <id> --include-archive --format json`
+    piped into one `op item get - --include-archive --format json`, so every
+    item is read in a single batch. Archived items are included because the
+    phone export (Credential Exchange) includes them too.
 3. Every call's exit code and output are checked. A failed call stops the
     run with op's error message and a hint (approval timed out or dismissed,
     not signed in, unknown vault). Error messages never quote op's output,
@@ -93,6 +95,14 @@ The conversion assumes an EncString of type 2: `2.` + base64 IV (24 chars) +
 rounds the plaintext up to the next 16-byte block. Bytes, not characters,
 count: a note of 3,720 accented characters is 7,440 bytes and fails.
 
+Values above 94% of the maximum (notes over 6,992 bytes, secrets and custom
+fields over 3,473) are reported as **Field near limit** (Warning): the owner's
+import test found about 7,000 and 3,500 bytes safe. When an oversized or
+near-limit value looks like base64 or PEM data, typically a PFX or
+certificate pasted into a custom field, the finding suggests moving it to a
+file attachment instead (attach it in Bitwarden after the import: Credential
+Exchange does not carry files).
+
 Fields outside a login's username, password, first one-time password and
 notes are checked as custom fields (name and value), except the built-in
 SSH key, card and identity fields (including passport, driver's license and
@@ -107,6 +117,20 @@ A raw 680-character secret fits the limit, but the URI around it does not.
 The checker derives issuer and account from 1Password's value; if
 1Password's export fills them differently, the stored length can differ a
 little.
+
+Besides the length limits, the client-side importer
+([bitwarden/sdk-internal `cxf/import.rs`](https://github.com/bitwarden/sdk-internal/blob/a5379a25c137501629e3424de76a2c560473a8e3/crates/bitwarden-exporters/src/cxf/import.rs))
+silently drops or skips some data. In the owner's test, 2,103 of 2,104 items
+arrived and one was skipped without a reason. These are flagged too:
+
+| Rule                             | Severity | Why                                                                                            |
+| -------------------------------- | -------- | ---------------------------------------------------------------------------------------------- |
+| Field too long                   | Error    | One oversized value fails the whole import (HTTP 400).                                         |
+| Item skipped by importer         | Error    | Only file attachments (e.g. a Document item), no content, or an SSH key type it can't convert. |
+| Field near limit                 | Warning  | Within 6% of the limit; measured as safe-but-tight in a real import.                           |
+| File attachments dropped         | Warning  | The importer has no file support.                                                              |
+| Extra one-time passwords dropped | Info     | Only the first TOTP of an item is kept.                                                        |
+| Archived item imported as active | Info     | The export includes archived items; Bitwarden does not keep the archive state.                 |
 
 ### `ApplePasswords`: 1Password for iOS Credential Exchange into Apple Passwords
 
