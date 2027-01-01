@@ -120,10 +120,19 @@ $script:PasswordMigrationRuleNames = @{
     DuplicateWebsite    = 'Duplicate website'
 }
 
-# 1Password field ids that Bitwarden maps to built-in Card and Identity
-# properties (1,000 each). Other fields on these items are custom fields.
+# 1Password field ids that Bitwarden's Credential Exchange importer maps to
+# built-in Card and Identity properties (1,000 each), per 1Password category.
+# Other fields on these items become custom fields. Source:
+# bitwarden/sdk-internal crates/bitwarden-exporters/src/cxf/{card,identity}.rs
+# (passport, driver's license and identity-document numbers and names go to
+# Identity properties). 1Password's own CXF field mapping is undocumented.
 $script:PasswordMigrationCardFieldIds = @('cardholder', 'type', 'ccnum', 'cvv', 'expiry')
-$script:PasswordMigrationIdentityFieldIds = @('firstname', 'initial', 'lastname', 'company', 'address', 'email', 'defphone', 'username')
+$script:PasswordMigrationIdentityFieldIds = @{
+    IDENTITY               = @('firstname', 'initial', 'lastname', 'company', 'address', 'email', 'defphone', 'username')
+    PASSPORT               = @('fullname', 'number', 'issuing_country')
+    DRIVER_LICENSE         = @('fullname', 'number', 'state', 'country', 'address')
+    SOCIAL_SECURITY_NUMBER = @('name', 'number')
+}
 
 function Invoke-PasswordMigrationNative {
     <#
@@ -673,8 +682,9 @@ function Get-PasswordMigrationFinding {
             $value = $field.value
             if ($field.purpose -eq 'USERNAME') { $limitKey = 'LoginUsername'; $what = 'username' }
             elseif ($field.purpose -eq 'PASSWORD') { $limitKey = 'LoginPassword'; $what = 'password' }
-            elseif ($field.type -eq 'OTP' -and $firstOtp -and $isLoginLike) {
-                # Bitwarden stores its own otpauth URI, not 1Password's value.
+            elseif ($field.type -eq 'OTP' -and $firstOtp) {
+                # Bitwarden turns the first TOTP of any item into a Login TOTP
+                # and stores its own otpauth URI, not 1Password's value.
                 $limitKey = 'LoginTotp'; $what = 'one-time password (as otpauth URI)'; $firstOtp = $false
                 $value = ConvertTo-BitwardenTotpShape -Value ([string]$field.value)
             }
@@ -682,7 +692,7 @@ function Get-PasswordMigrationFinding {
             elseif ($category -eq 'SSH_KEY' -and $id -eq 'public_key') { $limitKey = 'SshPublicKey'; $what = 'SSH public key' }
             elseif ($category -eq 'SSH_KEY' -and $id -eq 'fingerprint') { $limitKey = 'SshFingerprint'; $what = 'SSH key fingerprint' }
             elseif ($category -eq 'CREDIT_CARD' -and $id -in $script:PasswordMigrationCardFieldIds) { $limitKey = 'CardField'; $what = "card field '$label'" }
-            elseif ($category -eq 'IDENTITY' -and $id -in $script:PasswordMigrationIdentityFieldIds) { $limitKey = 'IdentityField'; $what = "identity field '$label'" }
+            elseif ($script:PasswordMigrationIdentityFieldIds.ContainsKey($category) -and $id -in $script:PasswordMigrationIdentityFieldIds[$category]) { $limitKey = 'IdentityField'; $what = "identity field '$label'" }
             else {
                 # Anything else becomes a Bitwarden custom field: label and value.
                 & $checkLength "field name '$($label.Substring(0, [math]::Min(40, $label.Length)))'" $label 'FieldName'

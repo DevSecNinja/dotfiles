@@ -423,6 +423,31 @@ Describe 'Get-PasswordMigrationFinding edge cases' {
         $findings.Detail | Should -Be @('one-time password (as otpauth URI) 702 bytes > 687 (limit 1,000 encrypted chars)')
     }
 
+    It 'applies the Identity limit to a <Category> number' -ForEach @(
+        @{ Category = 'PASSPORT' }
+        @{ Category = 'DRIVER_LICENSE' }
+        @{ Category = 'SOCIAL_SECURITY_NUMBER' }
+    ) {
+        $item = [pscustomobject]@{
+            id = 'x'; title = 'Document'; category = $Category; vault = [pscustomobject]@{ name = 'Private' }
+            fields = @(
+                [pscustomobject]@{ id = 'number'; type = 'STRING'; label = 'number'; value = 'n' * 700 }
+                [pscustomobject]@{ id = 'remarks'; type = 'STRING'; label = 'remarks'; value = 'r' * 700 }
+            )
+        }
+        $findings = @(InModuleScope DotfilesHelpers -Parameters @{ Item = $item } { Get-PasswordMigrationFinding -Item $Item -Target Bitwarden })
+        $findings.Detail | Should -Be @("identity field 'number' 700 bytes > 687 (limit 1,000 encrypted chars)")
+    }
+
+    It 'applies the TOTP limit to the first one-time password on any item type' {
+        $item = [pscustomobject]@{
+            id = 'x'; title = 'Note with code'; category = 'SECURE_NOTE'; vault = [pscustomobject]@{ name = 'Private' }
+            fields = @([pscustomobject]@{ id = 'otp'; type = 'OTP'; label = 'code'; value = 'A' * 680 })
+        }
+        $findings = @(InModuleScope DotfilesHelpers -Parameters @{ Item = $item } { Get-PasswordMigrationFinding -Item $Item -Target Bitwarden })
+        $findings.Detail | Should -Be @('one-time password (as otpauth URI) 702 bytes > 687 (limit 1,000 encrypted chars)')
+    }
+
     It 'treats an unsectioned custom Identity field as a custom field' {
         $item = [pscustomobject]@{
             id = 'x'; title = 'Me'; category = 'IDENTITY'; vault = [pscustomobject]@{ name = 'Private' }

@@ -95,9 +95,11 @@ count: a note of 3,720 accented characters is 7,440 bytes and fails.
 
 Fields outside a login's username, password, first one-time password and
 notes are checked as custom fields (name and value), except the built-in
-SSH key, card and identity fields, matched by their 1Password field ids.
+SSH key, card and identity fields (including passport, driver's license and
+social security number items), matched by their 1Password field ids.
 
-The first one-time password is measured the way Bitwarden stores it: its
+The first one-time password of any item is measured the way Bitwarden
+stores it: its
 importer rebuilds an `otpauth://totp/<issuer>:<account>?secret=...` URI,
 with the label percent-encoded and the secret re-encoded as Base32
 ([bitwarden/sdk-internal `totp.rs`](https://github.com/bitwarden/sdk-internal/blob/a5379a25c137501629e3424de76a2c560473a8e3/crates/bitwarden-vault/src/totp.rs)).
