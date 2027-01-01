@@ -88,6 +88,9 @@
 
         # SOPS secrets via 1Password
         'Invoke-SopsOp'
+
+        # Password manager migration pre-checks
+        'Test-PasswordMigration'
     )
 
     # No cmdlets, variables, or aliases exported from this module

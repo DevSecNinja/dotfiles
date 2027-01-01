@@ -1,0 +1,179 @@
+{
+  "id": "itemlongnotes0000000000001",
+  "title": "Long notes",
+  "version": 3,
+  "vault": { "id": "vaultprivate00000000000001", "name": "Private" },
+  "category": "LOGIN",
+  "last_edited_by": "userfixture000000000000001",
+  "created_at": "2025-01-01T00:00:00Z",
+  "updated_at": "2025-06-01T00:00:00Z",
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "fixture-user" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "FIXTURE-SECRET-DO-NOT-PRINT" },
+    { "id": "notesPlain", "type": "STRING", "purpose": "NOTES", "label": "notesPlain", "value": "{{NOTES_8912}}" }
+  ],
+  "urls": [{ "label": "website", "primary": true, "href": "https://notes.example.com" }]
+}
+{
+  "id": "itemrecovery00000000000001",
+  "title": "Recovery codes",
+  "version": 2,
+  "vault": { "id": "vaultprivate00000000000001", "name": "Private" },
+  "category": "LOGIN",
+  "last_edited_by": "userfixture000000000000001",
+  "created_at": "2025-01-01T00:00:00Z",
+  "updated_at": "2025-06-01T00:00:00Z",
+  "sections": [{ "id": "recoverysection", "label": "Recovery" }],
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "fixture-user" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "FIXTURE-SECRET-DO-NOT-PRINT" },
+    { "id": "notesPlain", "type": "STRING", "purpose": "NOTES", "label": "notesPlain" },
+    { "id": "otpfield01", "section": { "id": "recoverysection", "label": "Recovery" }, "type": "OTP", "label": "one-time password", "value": "otpauth://totp/Fixture?secret=FIXTURESECRETDONOTPRINT", "totp": "000000" },
+    { "id": "customfield01", "section": { "id": "recoverysection", "label": "Recovery" }, "type": "CONCEALED", "label": "recovery codes", "value": "{{FIELD_4000}}" }
+  ],
+  "urls": [
+    { "label": "website", "primary": true, "href": "https://one.example.org" },
+    { "label": "website", "href": "https://two.example.org" }
+  ],
+  "files": [{ "id": "file01", "name": "codes.txt", "size": 120, "content_path": "/v1/vaults/vaultprivate00000000000001/items/itemrecovery00000000000001/files/file01/content" }]
+}
+{
+  "id": "itemnowebsite0000000000001",
+  "title": "No website",
+  "version": 1,
+  "vault": { "id": "vaultprivate00000000000001", "name": "Private" },
+  "category": "LOGIN",
+  "last_edited_by": "userfixture000000000000001",
+  "created_at": "2025-01-01T00:00:00Z",
+  "updated_at": "2025-06-01T00:00:00Z",
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "fixture-user" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "FIXTURE-SECRET-DO-NOT-PRINT" }
+  ]
+}
+{
+  "id": "itemappurl0000000000000001",
+  "title": "App URL",
+  "version": 1,
+  "vault": { "id": "vaultprivate00000000000001", "name": "Private" },
+  "category": "LOGIN",
+  "last_edited_by": "userfixture000000000000001",
+  "created_at": "2025-01-01T00:00:00Z",
+  "updated_at": "2025-06-01T00:00:00Z",
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "fixture-user" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "FIXTURE-SECRET-DO-NOT-PRINT" }
+  ],
+  "urls": [{ "label": "website", "primary": true, "href": "androidapp://com.example.app" }]
+}
+{
+  "id": "itemdocument00000000000001",
+  "title": "Tax return",
+  "version": 1,
+  "vault": { "id": "vaultprivate00000000000001", "name": "Private" },
+  "category": "DOCUMENT",
+  "last_edited_by": "userfixture000000000000001",
+  "created_at": "2025-01-01T00:00:00Z",
+  "updated_at": "2025-06-01T00:00:00Z",
+  "fields": [
+    { "id": "notesPlain", "type": "STRING", "purpose": "NOTES", "label": "notesPlain" }
+  ],
+  "files": [{ "id": "file02", "name": "return.pdf", "size": 52000, "content_path": "/v1/vaults/vaultprivate00000000000001/items/itemdocument00000000000001/files/file02/content" }]
+}
+{
+  "id": "itemcard000000000000000001",
+  "title": "Bank card",
+  "version": 1,
+  "vault": { "id": "vaultprivate00000000000001", "name": "Private" },
+  "category": "CREDIT_CARD",
+  "last_edited_by": "userfixture000000000000001",
+  "created_at": "2025-01-01T00:00:00Z",
+  "updated_at": "2025-06-01T00:00:00Z",
+  "fields": [
+    { "id": "cardholder", "type": "STRING", "label": "cardholder name", "value": "Fixture Holder" },
+    { "id": "type", "type": "CREDIT_CARD_TYPE", "label": "type", "value": "visa" },
+    { "id": "ccnum", "type": "CREDIT_CARD_NUMBER", "label": "number", "value": "FIXTURE-SECRET-DO-NOT-PRINT" },
+    { "id": "cvv", "type": "CONCEALED", "label": "verification number", "value": "FIXTURE-SECRET-DO-NOT-PRINT" },
+    { "id": "expiry", "type": "MONTH_YEAR", "label": "expiry date", "value": "203012" }
+  ]
+}
+{
+  "id": "itemsshkey0000000000000001",
+  "title": "Deploy key",
+  "version": 1,
+  "vault": { "id": "vaultprivate00000000000001", "name": "Private" },
+  "category": "SSH_KEY",
+  "last_edited_by": "userfixture000000000000001",
+  "created_at": "2025-01-01T00:00:00Z",
+  "updated_at": "2025-06-01T00:00:00Z",
+  "fields": [
+    { "id": "private_key", "type": "SSHKEY", "label": "private key", "value": "{{SSH_4000}}" },
+    { "id": "public_key", "type": "STRING", "label": "public key", "value": "ssh-rsa FIXTURE" },
+    { "id": "fingerprint", "type": "STRING", "label": "fingerprint", "value": "SHA256:fixture" },
+    { "id": "key_type", "type": "STRING", "label": "key type", "value": "rsa" },
+    { "id": "notesPlain", "type": "STRING", "purpose": "NOTES", "label": "notesPlain" }
+  ]
+}
+{
+  "id": "itemtwootp0000000000000001",
+  "title": "Two codes",
+  "version": 1,
+  "vault": { "id": "vaultprivate00000000000001", "name": "Private" },
+  "category": "LOGIN",
+  "last_edited_by": "userfixture000000000000001",
+  "created_at": "2025-01-01T00:00:00Z",
+  "updated_at": "2025-06-01T00:00:00Z",
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "fixture-user" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "FIXTURE-SECRET-DO-NOT-PRINT" },
+    { "id": "otp1", "type": "OTP", "label": "one-time password", "value": "otpauth://totp/One?secret=FIXTURESECRETDONOTPRINT", "totp": "000000" },
+    { "id": "otp2", "type": "OTP", "label": "backup code", "value": "otpauth://totp/Two?secret=FIXTURESECRETDONOTPRINT", "totp": "000000" }
+  ],
+  "urls": [{ "label": "website", "primary": true, "href": "https://twofactor.example.com" }]
+}
+{
+  "id": "itemdupa000000000000000001",
+  "title": "Duplicate A",
+  "version": 1,
+  "vault": { "id": "vaultprivate00000000000001", "name": "Private" },
+  "category": "LOGIN",
+  "last_edited_by": "userfixture000000000000001",
+  "created_at": "2025-01-01T00:00:00Z",
+  "updated_at": "2025-06-01T00:00:00Z",
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "fixture-a" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "FIXTURE-SECRET-DO-NOT-PRINT" }
+  ],
+  "urls": [{ "label": "website", "primary": true, "href": "https://www.dup.example.com/login" }]
+}
+{
+  "id": "itemdupb000000000000000001",
+  "title": "Duplicate B",
+  "version": 1,
+  "vault": { "id": "vaultprivate00000000000001", "name": "Private" },
+  "category": "LOGIN",
+  "last_edited_by": "userfixture000000000000001",
+  "created_at": "2025-01-01T00:00:00Z",
+  "updated_at": "2025-06-01T00:00:00Z",
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "fixture-b" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "FIXTURE-SECRET-DO-NOT-PRINT" }
+  ],
+  "urls": [{ "label": "website", "primary": true, "href": "https://dup.example.com" }]
+}
+{
+  "id": "itemclean00000000000000001",
+  "title": "Clean login",
+  "version": 1,
+  "vault": { "id": "vaultprivate00000000000001", "name": "Private" },
+  "category": "LOGIN",
+  "last_edited_by": "userfixture000000000000001",
+  "created_at": "2025-01-01T00:00:00Z",
+  "updated_at": "2025-06-01T00:00:00Z",
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "fixture-user" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "FIXTURE-SECRET-DO-NOT-PRINT" },
+    { "id": "notesPlain", "type": "STRING", "purpose": "NOTES", "label": "notesPlain", "value": "short note with {braces} and \"quotes\"" }
+  ],
+  "urls": [{ "label": "website", "primary": true, "href": "https://clean.example.com" }]
+}

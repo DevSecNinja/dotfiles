@@ -48,6 +48,8 @@ understand how everything fits together.
     lefthook workflows.
 - [SOPS Secrets (Windows)](sops-secrets.md) &mdash; Edit SOPS files with an
     Age key from 1Password.
+- [Password Migration Pre-check](password-migration.md) &mdash; Flag
+    1Password items that Bitwarden or Apple Passwords will reject or strip.
 - [Contributing](contributing.md) &mdash; Make changes and validate them.
 
 ## 📄 License
