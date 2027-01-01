@@ -104,11 +104,20 @@ EOF
 echo "logger $*" >>"$TRACE"
 EOF
     chmod +x "$MOCK_BIN/logger"
-    LOG_JOURNAL=always run linup -n
-    [ "$status" -eq 0 ]
+    unset LOG_TAG
+    # Called directly, not through `run`, so a leaked global LOG_TAG would be
+    # visible in this shell.
+    LOG_JOURNAL=always linup -n >/dev/null
+    if [[ -n "${LOG_TAG+set}" ]]; then
+        echo "LOG_TAG leaked into the calling shell: ${LOG_TAG}" >&2
+        return 1
+    fi
     grep -q '^logger -t linup ' "$TRACE"
-    ! grep -q 'shell-log' "$TRACE"
-    [ -z "${LOG_TAG:-}" ]
+    if grep '^logger ' "$TRACE" | grep -qv '^logger -t linup '; then
+        echo "journal entries with another tag:" >&2
+        grep '^logger ' "$TRACE" | grep -v '^logger -t linup ' >&2
+        return 1
+    fi
 }
 
 @test "linup: declining the interactive prompt performs no updates" {
