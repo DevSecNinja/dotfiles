@@ -1,0 +1,7 @@
+{
+  "serverUrl": "https://vault.example.com",
+  "lastSync": "2027-01-01T00:00:00.000Z",
+  "userEmail": "fixture@example.com",
+  "userId": "00000000-0000-0000-0000-000000000000",
+  "status": "unlocked"
+}

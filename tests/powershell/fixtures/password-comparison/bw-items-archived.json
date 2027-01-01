@@ -1,0 +1,8 @@
+[
+  {
+    "object": "item", "id": "bwarchivedok", "organizationId": null, "folderId": "folder-private", "type": 1, "reprompt": 0,
+    "name": "Archived Kept", "notes": null, "favorite": false, "archivedDate": "2026-12-01T00:00:00.000Z",
+    "login": { "uris": [], "username": "ivan", "password": "SENTINEL-pw-archived-ok", "totp": null, "fido2Credentials": [] },
+    "collectionIds": []
+  }
+]

@@ -46,6 +46,8 @@ understand how everything fits together.
     environment variables exposed to shells.
 - [Development Tools](development-tools.md) &mdash; Task, mise, and
     lefthook workflows.
+- [Password Migration Comparison](password-migration-comparison.md) &mdash;
+    Check what a 1Password to Bitwarden import brought over, item by item.
 - [SOPS Secrets (Windows)](sops-secrets.md) &mdash; Edit SOPS files with an
     Age key from 1Password.
 - [Contributing](contributing.md) &mdash; Make changes and validate them.

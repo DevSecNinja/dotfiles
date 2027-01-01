@@ -1,0 +1,4 @@
+[
+  { "object": "folder", "id": "folder-private", "name": "Private" },
+  { "object": "folder", "id": null, "name": "No Folder" }
+]

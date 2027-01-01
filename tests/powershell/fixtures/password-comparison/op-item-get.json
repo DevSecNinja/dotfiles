@@ -1,0 +1,296 @@
+{
+  "id": "opclean",
+  "title": "Clean Login",
+  "version": 1,
+  "vault": { "id": "vaultprivate", "name": "Private" },
+  "category": "LOGIN",
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "alice" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "SENTINEL-pw-clean" },
+    { "id": "notesPlain", "type": "STRING", "purpose": "NOTES", "label": "notesPlain", "value": "SENTINEL-note-clean" }
+  ],
+  "urls": [{ "label": "website", "primary": true, "href": "https://clean.example.com" }]
+}
+{
+  "id": "opmissing",
+  "title": "Missing Login",
+  "version": 1,
+  "vault": { "id": "vaultprivate", "name": "Private" },
+  "category": "LOGIN",
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "bob" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "SENTINEL-pw-missing" }
+  ],
+  "urls": [{ "label": "website", "primary": true, "href": "https://missing.example.com" }]
+}
+{
+  "id": "oppwdrift",
+  "title": "Password Drift",
+  "version": 1,
+  "vault": { "id": "vaultprivate", "name": "Private" },
+  "category": "LOGIN",
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "carol" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "SENTINEL-pw-1password" }
+  ],
+  "urls": [{ "label": "website", "primary": true, "href": "https://drift.example.com" }]
+}
+{
+  "id": "opuserdrift",
+  "title": "User Drift",
+  "version": 1,
+  "vault": { "id": "vaultprivate", "name": "Private" },
+  "category": "LOGIN",
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "dave" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "SENTINEL-pw-user" }
+  ],
+  "urls": [{ "label": "website", "primary": true, "href": "https://user.example.com" }]
+}
+{
+  "id": "optotpok",
+  "title": "Totp Kept",
+  "version": 1,
+  "vault": { "id": "vaultprivate", "name": "Private" },
+  "category": "LOGIN",
+  "sections": [{ "id": "add more" }],
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "erin" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "SENTINEL-pw-totp-ok" },
+    { "id": "otp1", "section": { "id": "add more" }, "type": "OTP", "label": "one-time password", "value": "otpauth://totp/Fixture:erin?secret=JBSWY3DPEHPK3PXP&issuer=Fixture", "totp": "000000" }
+  ]
+}
+{
+  "id": "optotplost",
+  "title": "Totp Lost",
+  "version": 1,
+  "vault": { "id": "vaultprivate", "name": "Private" },
+  "category": "LOGIN",
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "erin" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "SENTINEL-pw-totp-lost" },
+    { "id": "otp1", "type": "OTP", "label": "one-time password", "value": "otpauth://totp/Fixture:erin?secret=JBSWY3DPEHPK3PXP", "totp": "000000" }
+  ]
+}
+{
+  "id": "optotpdrift",
+  "title": "Totp Drift",
+  "version": 1,
+  "vault": { "id": "vaultprivate", "name": "Private" },
+  "category": "LOGIN",
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "erin" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "SENTINEL-pw-totp-drift" },
+    { "id": "otp1", "type": "OTP", "label": "one-time password", "value": "GEZDGNBVGY3TQOJQ", "totp": "000000" }
+  ]
+}
+{
+  "id": "opnotes",
+  "title": "Notes Drift",
+  "version": 1,
+  "vault": { "id": "vaultprivate", "name": "Private" },
+  "category": "SECURE_NOTE",
+  "fields": [
+    { "id": "notesPlain", "type": "STRING", "purpose": "NOTES", "label": "notesPlain", "value": "SENTINEL-notes-a" }
+  ]
+}
+{
+  "id": "opnotesext",
+  "title": "Notes Extended",
+  "version": 1,
+  "vault": { "id": "vaultprivate", "name": "Private" },
+  "category": "SECURE_NOTE",
+  "fields": [
+    { "id": "notesPlain", "type": "STRING", "purpose": "NOTES", "label": "notesPlain", "value": "SENTINEL-line1\r\n" }
+  ]
+}
+{
+  "id": "opurls",
+  "title": "Multi URL",
+  "version": 1,
+  "vault": { "id": "vaultprivate", "name": "Private" },
+  "category": "LOGIN",
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "gina" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "SENTINEL-pw-urls" }
+  ],
+  "urls": [
+    { "label": "website", "primary": true, "href": "https://www.a.example.com" },
+    { "label": "website", "href": "https://b.example.org/login?token=SENTINEL-url" }
+  ]
+}
+{
+  "id": "opfields",
+  "title": "Custom Fields",
+  "version": 1,
+  "vault": { "id": "vaultprivate", "name": "Private" },
+  "category": "LOGIN",
+  "sections": [{ "id": "add more" }, { "id": "sec1", "label": "Security" }],
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "frank" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "SENTINEL-pw-fields" },
+    { "id": "notesPlain", "type": "STRING", "purpose": "NOTES", "label": "notesPlain" },
+    { "id": "f1", "section": { "id": "sec1", "label": "Security" }, "type": "CONCEALED", "label": "PIN", "value": "SENTINEL-1234" },
+    { "id": "f2", "section": { "id": "sec1", "label": "Security" }, "type": "EMAIL", "label": "recovery email", "value": "SENTINEL-r@example.com" },
+    { "id": "f3", "section": { "id": "sec1", "label": "Security" }, "type": "STRING", "label": "question", "value": "SENTINEL-answer" },
+    { "id": "f4", "section": { "id": "add more" }, "type": "STRING", "label": "hint", "value": "SENTINEL-hint-in-notes" },
+    { "id": "f5", "section": { "id": "add more" }, "type": "STRING", "label": "empty field", "value": "" }
+  ],
+  "urls": [{ "label": "website", "primary": true, "href": "https://fields.example.com" }]
+}
+{
+  "id": "oppasskey",
+  "title": "Passkey Login",
+  "version": 1,
+  "vault": { "id": "vaultprivate", "name": "Private" },
+  "category": "LOGIN",
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "hank" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "SENTINEL-pw-passkey", "passkey": { "rpId": "passkey.example.com" } }
+  ],
+  "urls": [{ "label": "website", "primary": true, "href": "https://passkey.example.com" }]
+}
+{
+  "id": "oppasskeyok",
+  "title": "Passkey Kept",
+  "version": 1,
+  "vault": { "id": "vaultprivate", "name": "Private" },
+  "category": "LOGIN",
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "hank" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "SENTINEL-pw-passkey-ok", "passkey": { "rpId": "kept.example.com" } }
+  ],
+  "urls": [{ "label": "website", "primary": true, "href": "https://kept.example.com" }]
+}
+{
+  "id": "opdoc",
+  "title": "Tax return",
+  "version": 1,
+  "vault": { "id": "vaultprivate", "name": "Private" },
+  "category": "DOCUMENT",
+  "fields": [
+    { "id": "notesPlain", "type": "STRING", "purpose": "NOTES", "label": "notesPlain" }
+  ],
+  "files": [{ "id": "file01", "name": "return.pdf", "size": 52000, "content_path": "/v1/vaults/vaultprivate/items/opdoc/files/file01/content" }]
+}
+{
+  "id": "opcard",
+  "title": "Bank card",
+  "version": 1,
+  "vault": { "id": "vaultprivate", "name": "Private" },
+  "category": "CREDIT_CARD",
+  "fields": [
+    { "id": "cardholder", "type": "STRING", "label": "cardholder name", "value": "Fixture Holder" },
+    { "id": "type", "type": "CREDIT_CARD_TYPE", "label": "type", "value": "visa" },
+    { "id": "ccnum", "type": "CREDIT_CARD_NUMBER", "label": "number", "value": "SENTINEL 4111 1111" },
+    { "id": "cvv", "type": "CONCEALED", "label": "verification number", "value": "SENTINEL-cvv" },
+    { "id": "expiry", "type": "MONTH_YEAR", "label": "expiry date", "value": 203012 }
+  ]
+}
+{
+  "id": "opcardnote",
+  "title": "Card As Note",
+  "version": 1,
+  "vault": { "id": "vaultprivate", "name": "Private" },
+  "category": "CREDIT_CARD",
+  "fields": [
+    { "id": "cardholder", "type": "STRING", "label": "cardholder name", "value": "SENTINEL-holder" }
+  ]
+}
+{
+  "id": "oparchived",
+  "title": "Old Archived",
+  "version": 1,
+  "vault": { "id": "vaultprivate", "name": "Private" },
+  "category": "LOGIN",
+  "state": "ARCHIVED",
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "ivan" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "SENTINEL-pw-archived" }
+  ]
+}
+{
+  "id": "oparchivedok",
+  "title": "Archived Kept",
+  "version": 1,
+  "vault": { "id": "vaultprivate", "name": "Private" },
+  "category": "LOGIN",
+  "state": "ARCHIVED",
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "ivan" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "SENTINEL-pw-archived-ok" }
+  ]
+}
+{
+  "id": "optags",
+  "title": "Tagged",
+  "version": 1,
+  "vault": { "id": "vaultprivate", "name": "Private" },
+  "category": "LOGIN",
+  "tags": ["work", "home"],
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "judy" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "SENTINEL-pw-tags" }
+  ]
+}
+{
+  "id": "opdup1",
+  "title": "Duplicate",
+  "version": 1,
+  "vault": { "id": "vaultprivate", "name": "Private" },
+  "category": "LOGIN",
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "dup" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "SENTINEL-dup-1" }
+  ],
+  "urls": [{ "label": "website", "primary": true, "href": "https://dup.example.com" }]
+}
+{
+  "id": "opdup2",
+  "title": "Duplicate",
+  "version": 1,
+  "vault": { "id": "vaultprivate", "name": "Private" },
+  "category": "LOGIN",
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "dup" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "SENTINEL-dup-2" }
+  ],
+  "urls": [{ "label": "website", "primary": true, "href": "https://dup.example.com" }]
+}
+{
+  "id": "opwifi",
+  "title": "Home Wi-Fi",
+  "version": 1,
+  "vault": { "id": "vaultshared", "name": "Shared" },
+  "category": "WIRELESS_ROUTER",
+  "fields": [
+    { "id": "network_name", "type": "STRING", "label": "network name", "value": "SENTINEL-net" },
+    { "id": "wireless_password", "type": "CONCEALED", "label": "wireless network password", "value": "SENTINEL-wifi" }
+  ]
+}
+{
+  "id": "opidentity",
+  "title": "Me",
+  "version": 1,
+  "vault": { "id": "vaultprivate", "name": "Private" },
+  "category": "IDENTITY",
+  "sections": [{ "id": "name", "label": "Identification" }, { "id": "address", "label": "Address" }],
+  "fields": [
+    { "id": "firstname", "section": { "id": "name", "label": "Identification" }, "type": "STRING", "label": "first name", "value": "SENTINEL-first" },
+    { "id": "birthdate", "section": { "id": "name", "label": "Identification" }, "type": "DATE", "label": "birth date", "value": 946684800 },
+    { "id": "address", "section": { "id": "address", "label": "Address" }, "type": "ADDRESS", "label": "address", "value": { "street": "SENTINEL Street 1", "city": "Utrecht", "state": "", "zip": "1234 AB", "country": "nl" } }
+  ]
+}
+{
+  "id": "opssh",
+  "title": "Deploy key",
+  "version": 1,
+  "vault": { "id": "vaultprivate", "name": "Private" },
+  "category": "SSH_KEY",
+  "fields": [
+    { "id": "private_key", "type": "SSHKEY", "label": "private key", "value": "SENTINEL-private-openssh" },
+    { "id": "public_key", "type": "STRING", "label": "public key", "value": "ssh-ed25519 AAAAFIXTURE" },
+    { "id": "fingerprint", "type": "STRING", "label": "fingerprint", "value": "SHA256:FIXTURE" },
+    { "id": "key_type", "type": "STRING", "label": "key type", "value": "ed25519" }
+  ]
+}
