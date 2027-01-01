@@ -875,6 +875,9 @@ function Get-PasswordMigrationVaultItem {
             if ($match.Count -eq 0) {
                 throw "Vault '$name' was not found. Available vaults: $((@($allVaults | ForEach-Object { $_.name }) | Sort-Object) -join ', ')."
             }
+            if ($match.Count -gt 1) {
+                throw "Vault name '$name' matches $($match.Count) vaults; pass the vault id instead: $((@($match | ForEach-Object { $_.id })) -join ', ')."
+            }
             $match[0]
         }
     }

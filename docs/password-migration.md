@@ -24,13 +24,13 @@ $findings = Test-PasswordMigration -Target Bitwarden, ApplePasswords, ApplePassw
 $findings | Group-Object Title | Sort-Object Count -Descending
 ```
 
-| Parameter         | Purpose                                                                 |
-| ----------------- | ----------------------------------------------------------------------- |
-| `-Target`         | `Bitwarden`, `ApplePasswords`, `ApplePasswordsCsv`. Default: first two. |
-| `-Vault`          | Vault names or ids. Default: every vault the signed-in account can see. |
-| `-IncludeArchive` | Also check archived items (`op` skips them by default).                 |
-| `-TimeoutSeconds` | Per `op` call, including time to approve the prompt. Default 600.       |
-| `-NoSummary`      | Skip the count per target and rule printed at the end.                  |
+| Parameter         | Purpose                                                                                                                      |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `-Target`         | `Bitwarden`, `ApplePasswords`, `ApplePasswordsCsv`. Default: first two.                                                      |
+| `-Vault`          | Vault names or ids. Default: every vault the signed-in account can see. A name shared by two vaults is refused; pass the id. |
+| `-IncludeArchive` | Also check archived items (`op` skips them by default).                                                                      |
+| `-TimeoutSeconds` | Per `op` call, including time to approve the prompt. Default 600.                                                            |
+| `-NoSummary`      | Skip the count per target and rule printed at the end.                                                                       |
 
 Each finding has `Target`, `Severity`, `Title`, `Vault`, `Category`, `Rule`,
 `Detail` and `ItemId`. Severity means:

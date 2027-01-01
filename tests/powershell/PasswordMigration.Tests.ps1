@@ -338,6 +338,13 @@ Describe 'Test-PasswordMigration options and error paths' {
         { Test-PasswordMigration -Vault 'Nope' -NoSummary } | Should -Throw "*Vault 'Nope' was not found. Available vaults: Private, Shared*"
     }
 
+    It 'refuses a -Vault name that matches more than one vault' {
+        $vaults = '[{"id":"vaultaaaa","name":"Family"},{"id":"vaultbbbb","name":"Family"}]'
+        $script:Overrides['vault list*'] = [pscustomobject]@{ ExitCode = 0; StdOut = $vaults; StdErr = ''; TimedOut = $false }
+        { Test-PasswordMigration -Vault 'Family' -NoSummary } | Should -Throw "*matches 2 vaults; pass the vault id instead: vaultaaaa, vaultbbbb*"
+        @($script:OpCalls | Where-Object { ($_.Args -join ' ') -like 'item *' }).Count | Should -Be 0
+    }
+
     It 'passes --include-archive to item list and item get with -IncludeArchive' {
         $null = Test-PasswordMigration -Target Bitwarden -IncludeArchive -NoSummary
         foreach ($call in @($script:OpCalls | Where-Object { ($_.Args -join ' ') -like 'item *' })) {
