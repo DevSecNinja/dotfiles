@@ -120,6 +120,11 @@ $script:PasswordMigrationRuleNames = @{
     DuplicateWebsite    = 'Duplicate website'
 }
 
+# 1Password field ids that Bitwarden maps to built-in Card and Identity
+# properties (1,000 each). Other fields on these items are custom fields.
+$script:PasswordMigrationCardFieldIds = @('cardholder', 'type', 'ccnum', 'cvv', 'expiry')
+$script:PasswordMigrationIdentityFieldIds = @('firstname', 'initial', 'lastname', 'company', 'address', 'email', 'defphone', 'username')
+
 function Invoke-PasswordMigrationNative {
     <#
     .SYNOPSIS
@@ -428,6 +433,96 @@ function Get-PasswordMigrationUtf8Length {
     return [System.Text.Encoding]::UTF8.GetByteCount([string]$Value)
 }
 
+function ConvertTo-BitwardenTotpShape {
+    <#
+    .SYNOPSIS
+        A placeholder with the length of the TOTP string Bitwarden will store.
+    .DESCRIPTION
+        Bitwarden's Credential Exchange importer rebuilds the one-time password
+        as its own URI before encrypting it (bitwarden/sdk-internal
+        crates/bitwarden-vault/src/totp.rs, Display for Totp):
+        otpauth://totp/<issuer>:<account>?secret=<BASE32>[&issuer=..][&period=..][&algorithm=..][&digits=..]
+        with issuer and account percent-encoded (every non-alphanumeric byte
+        becomes %XX, colons removed) and the secret re-encoded as unpadded
+        Base32; steam:// secrets stay steam://<BASE32>. This parses 1Password's
+        value the way Bitwarden parses a key and returns a string of the same
+        length, with the secret replaced by 'A's, so the secret is not copied.
+    .PARAMETER Value
+        The OTP field value from op: an otpauth:// URI, a steam:// URI or a raw
+        Base32 secret.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
+        [string]$Value
+    )
+
+    $key = $Value.Trim().ToLowerInvariant()
+    if ($key -eq '') { return '' }
+
+    $base32Length = {
+        param([string]$Secret)
+        $chars = ($Secret.ToUpperInvariant() -replace '[^A-Z2-7]', '').Length
+        $bytes = [math]::Floor($chars * 5 / 8)
+        [int][math]::Ceiling($bytes * 8 / 5)
+    }
+    $encodedLength = {
+        param([string]$Text)
+        $length = 0
+        foreach ($byte in [System.Text.Encoding]::UTF8.GetBytes($Text)) {
+            $isAlnum = ($byte -ge 48 -and $byte -le 57) -or ($byte -ge 65 -and $byte -le 90) -or ($byte -ge 97 -and $byte -le 122)
+            $length += if ($isAlnum) { 1 } else { 3 }
+        }
+        $length
+    }
+
+    if ($key.StartsWith('steam://')) { return 'steam://' + ('A' * (& $base32Length $key.Substring(8))) }
+
+    $issuer = $null
+    $account = $null
+    $query = @{}
+    $secret = $key
+    if ($key.StartsWith('otpauth://')) {
+        $rest = $key.Substring(10)
+        $queryText = ''
+        $questionMark = $rest.IndexOf('?')
+        if ($questionMark -ge 0) { $queryText = $rest.Substring($questionMark + 1); $rest = $rest.Substring(0, $questionMark) }
+        $slash = $rest.IndexOf('/')
+        if ($slash -ge 0) {
+            $label = [uri]::UnescapeDataString($rest.Substring($slash + 1))
+            $colon = $label.IndexOf(':')
+            if ($colon -ge 0) { $issuer = $label.Substring(0, $colon).Trim(); $account = $label.Substring($colon + 1).Trim() }
+            else { $account = $label }
+        }
+        foreach ($pair in ($queryText -split '&')) {
+            if ($pair -eq '') { continue }
+            $parts = $pair -split '=', 2
+            $name = [uri]::UnescapeDataString($parts[0].Replace('+', ' '))
+            $val = if ($parts.Count -gt 1) { [uri]::UnescapeDataString($parts[1].Replace('+', ' ')) } else { '' }
+            if (-not $query.ContainsKey($name)) { $query[$name] = $val }
+        }
+        if ($query.ContainsKey('issuer')) { $issuer = $query['issuer'] }
+        $secret = if ($query.ContainsKey('secret')) { $query['secret'] } else { '' }
+    }
+
+    $label = ''
+    if ($null -ne $account) {
+        $accountPart = 'x' * (& $encodedLength $account.Replace(':', ''))
+        $label = if ($null -ne $issuer) { ('x' * (& $encodedLength $issuer.Replace(':', ''))) + ':' + $accountPart } else { $accountPart }
+    }
+    $shape = 'otpauth://totp/' + $label + '?secret=' + ('A' * (& $base32Length $secret))
+    if ($null -ne $issuer) { $shape += '&issuer=' + ('x' * (& $encodedLength $issuer.Replace(':', ''))) }
+
+    $period = 0
+    if ($query.ContainsKey('period') -and [int]::TryParse($query['period'], [ref]$period) -and [math]::Max(1, $period) -ne 30) { $shape += '&period=' + [math]::Max(1, $period) }
+    if ($query.ContainsKey('algorithm') -and $query['algorithm'] -in @('sha256', 'sha512')) { $shape += '&algorithm=' + $query['algorithm'] }
+    $digits = 0
+    if ($query.ContainsKey('digits') -and [int]::TryParse($query['digits'], [ref]$digits) -and [math]::Min(10, [math]::Max(0, $digits)) -ne 6) { $shape += '&digits=' + [math]::Min(10, [math]::Max(0, $digits)) }
+    return $shape
+}
+
 function Get-BitwardenMaxPlaintextLength {
     <#
     .SYNOPSIS
@@ -549,7 +644,9 @@ function Get-PasswordMigrationFinding {
             if ($bytes -eq 0) { return }
             $max = Get-BitwardenMaxPlaintextLength -EncryptedLimit $limits[$LimitKey]
             if ($bytes -gt $max) {
-                & $newFinding 'FieldTooLong' ("{0} {1:N0} bytes > {2:N0} (limit {3:N0} encrypted chars)" -f $What, $bytes, $max, $limits[$LimitKey])
+                # Invariant culture: the same text (8,912) on every machine.
+                $detail = [string]::Format([System.Globalization.CultureInfo]::InvariantCulture, '{0} {1:N0} bytes > {2:N0} (limit {3:N0} encrypted chars)', $What, $bytes, $max, $limits[$LimitKey])
+                & $newFinding 'FieldTooLong' $detail
             }
         }
 
@@ -570,19 +667,24 @@ function Get-PasswordMigrationFinding {
             $limitKey = 'FieldValue'
             $what = "field '$label' value"
 
+            $value = $field.value
             if ($field.purpose -eq 'USERNAME') { $limitKey = 'LoginUsername'; $what = 'username' }
             elseif ($field.purpose -eq 'PASSWORD') { $limitKey = 'LoginPassword'; $what = 'password' }
-            elseif ($field.type -eq 'OTP' -and $firstOtp -and $isLoginLike) { $limitKey = 'LoginTotp'; $what = 'one-time password'; $firstOtp = $false }
+            elseif ($field.type -eq 'OTP' -and $firstOtp -and $isLoginLike) {
+                # Bitwarden stores its own otpauth URI, not 1Password's value.
+                $limitKey = 'LoginTotp'; $what = 'one-time password (as otpauth URI)'; $firstOtp = $false
+                $value = ConvertTo-BitwardenTotpShape -Value ([string]$field.value)
+            }
             elseif ($category -eq 'SSH_KEY' -and $id -eq 'private_key') { $limitKey = 'SshPrivateKey'; $what = 'SSH private key' }
             elseif ($category -eq 'SSH_KEY' -and $id -eq 'public_key') { $limitKey = 'SshPublicKey'; $what = 'SSH public key' }
             elseif ($category -eq 'SSH_KEY' -and $id -eq 'fingerprint') { $limitKey = 'SshFingerprint'; $what = 'SSH key fingerprint' }
-            elseif ($category -eq 'CREDIT_CARD' -and $id -in @('cardholder', 'type', 'ccnum', 'cvv', 'expiry')) { $limitKey = 'CardField'; $what = "card field '$label'" }
-            elseif ($category -eq 'IDENTITY' -and ($null -eq $field.section -or [string]$field.section.id -in @('name', 'address', 'internet'))) { $limitKey = 'IdentityField'; $what = "identity field '$label'" }
+            elseif ($category -eq 'CREDIT_CARD' -and $id -in $script:PasswordMigrationCardFieldIds) { $limitKey = 'CardField'; $what = "card field '$label'" }
+            elseif ($category -eq 'IDENTITY' -and $id -in $script:PasswordMigrationIdentityFieldIds) { $limitKey = 'IdentityField'; $what = "identity field '$label'" }
             else {
                 # Anything else becomes a Bitwarden custom field: label and value.
                 & $checkLength "field name '$($label.Substring(0, [math]::Min(40, $label.Length)))'" $label 'FieldName'
             }
-            & $checkLength $what $field.value $limitKey
+            & $checkLength $what $value $limitKey
         }
     }
 

@@ -377,6 +377,55 @@ Describe 'Test-PasswordMigration options and error paths' {
 }
 
 Describe 'Get-PasswordMigrationFinding edge cases' {
+    It 'formats numbers the same way under a nl-NL culture' {
+        $item = [pscustomobject]@{
+            id = 'x'; title = 'Culture'; category = 'SECURE_NOTE'; vault = [pscustomobject]@{ name = 'Private' }
+            fields = @([pscustomobject]@{ id = 'notesPlain'; type = 'STRING'; purpose = 'NOTES'; label = 'notesPlain'; value = 'n' * 8912 })
+        }
+        $previous = [System.Globalization.CultureInfo]::CurrentCulture
+        try {
+            [System.Globalization.CultureInfo]::CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo('nl-NL')
+            $findings = @(InModuleScope DotfilesHelpers -Parameters @{ Item = $item } { Get-PasswordMigrationFinding -Item $Item -Target Bitwarden })
+        }
+        finally {
+            [System.Globalization.CultureInfo]::CurrentCulture = $previous
+        }
+        $findings[0].Detail | Should -Be 'notes 8,912 bytes > 7,439 (limit 10,000 encrypted chars)'
+    }
+
+    It 'measures a one-time password as the otpauth URI Bitwarden stores (<Case>)' -ForEach @(
+        # 680 Base32 chars fit the 687-byte limit raw, but not inside Bitwarden's URI.
+        @{ Case = 'raw secret'; Value = ('A' * 680); Expected = 703 }
+        @{ Case = 'full URI'; Value = 'otpauth://totp/ACME%20Co:jane@example.com?secret=JBSWY3DPEHPK3PXP&issuer=ACME%20Co&period=60&digits=8&algorithm=SHA256'; Expected = 122 }
+        @{ Case = 'defaults dropped'; Value = 'otpauth://totp/jane?secret=JBSW%20Y3DP&period=30&digits=6&algorithm=SHA1'; Expected = 35 }
+        @{ Case = 'steam'; Value = 'steam://ABCDEFGH'; Expected = 16 }
+    ) {
+        $shape = InModuleScope DotfilesHelpers -Parameters @{ Value = $Value } { ConvertTo-BitwardenTotpShape -Value $Value }
+        $shape.Length | Should -Be $Expected
+        $shape | Should -Not -Match 'JBSW|ABCDEFGH'
+    }
+
+    It 'flags a 680-character TOTP secret that only overflows as a URI' {
+        $item = [pscustomobject]@{
+            id = 'x'; title = 'Long TOTP'; category = 'LOGIN'; vault = [pscustomobject]@{ name = 'Private' }
+            fields = @([pscustomobject]@{ id = 'otp'; type = 'OTP'; label = 'one-time password'; value = 'A' * 680 })
+        }
+        $findings = @(InModuleScope DotfilesHelpers -Parameters @{ Item = $item } { Get-PasswordMigrationFinding -Item $Item -Target Bitwarden })
+        $findings.Detail | Should -Be @('one-time password (as otpauth URI) 703 bytes > 687 (limit 1,000 encrypted chars)')
+    }
+
+    It 'treats an unsectioned custom Identity field as a custom field' {
+        $item = [pscustomobject]@{
+            id = 'x'; title = 'Me'; category = 'IDENTITY'; vault = [pscustomobject]@{ name = 'Private' }
+            fields = @(
+                [pscustomobject]@{ id = 'c1'; type = 'STRING'; label = 'bio'; value = 'b' * 700 }
+                [pscustomobject]@{ id = 'c2'; type = 'STRING'; label = ('l' * 700); value = 'short' }
+            )
+        }
+        $findings = @(InModuleScope DotfilesHelpers -Parameters @{ Item = $item } { Get-PasswordMigrationFinding -Item $Item -Target Bitwarden })
+        $findings.Count | Should -Be 1
+        $findings[0].Detail | Should -BeLike 'field name * 700 bytes > 687*'
+    }
     It 'measures UTF-8 bytes, not characters' {
         # 3,720 two-byte characters = 7,440 bytes, one over the notes limit.
         $item = [pscustomobject]@{

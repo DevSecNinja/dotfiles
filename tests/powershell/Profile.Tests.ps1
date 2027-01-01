@@ -370,6 +370,7 @@ Describe "DotfilesHelpers Module" {
             'Get-PasswordMigrationFinding'
             'Get-PasswordMigrationWebsiteHost'
             'Get-PasswordMigrationPrimaryUrl'
+            'ConvertTo-BitwardenTotpShape'
             'Get-PasswordMigrationVaultItem'
         )
 

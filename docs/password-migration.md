@@ -94,8 +94,17 @@ rounds the plaintext up to the next 16-byte block. Bytes, not characters,
 count: a note of 3,720 accented characters is 7,440 bytes and fails.
 
 Fields outside a login's username, password, first one-time password and
-notes are checked as custom fields (name and value), except the known
-SSH key, card and identity fields.
+notes are checked as custom fields (name and value), except the built-in
+SSH key, card and identity fields, matched by their 1Password field ids.
+
+The first one-time password is measured the way Bitwarden stores it: its
+importer rebuilds an `otpauth://totp/<issuer>:<account>?secret=...` URI,
+with the label percent-encoded and the secret re-encoded as Base32
+([bitwarden/sdk-internal `totp.rs`](https://github.com/bitwarden/sdk-internal/blob/a5379a25c137501629e3424de76a2c560473a8e3/crates/bitwarden-vault/src/totp.rs)).
+A raw 680-character secret fits the limit, but the URI around it does not.
+The checker derives issuer and account from 1Password's value; if
+1Password's export fills them differently, the stored length can differ a
+little.
 
 ### `ApplePasswords`: 1Password for iOS Credential Exchange into Apple Passwords
 
