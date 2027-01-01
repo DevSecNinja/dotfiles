@@ -66,6 +66,7 @@ $script:PasswordMigrationTargets = [ordered]@{
             FieldTooLong      = 'Error'
             ItemSkipped       = 'Error'
             FieldNearLimit    = 'Warning'
+            SshKeyDropped     = 'Warning'
             Attachments       = 'Warning'
             ExtraOtp          = 'Info'
             ArchivedAsActive  = 'Info'
@@ -137,6 +138,7 @@ $script:PasswordMigrationRuleNames = @{
     OtpViaCsv           = 'One-time password via CSV'
     DuplicateWebsite    = 'Duplicate website'
     ItemSkipped         = 'Item skipped by importer'
+    SshKeyDropped       = 'SSH key dropped'
     FieldNearLimit      = 'Field near limit'
     ExtraOtp            = 'Extra one-time passwords dropped'
     ArchivedAsActive    = 'Archived item imported as active'
@@ -799,7 +801,16 @@ function Get-PasswordMigrationFinding {
             $publicKey = @($fields | Where-Object { $_.id -eq 'public_key' } | Select-Object -First 1)
             $keyType = if ($publicKey.Count -gt 0) { (([string]$publicKey[0].value).Trim() -split '\s+')[0] } else { '' }
             if ($keyType -ne '' -and $keyType -notin $definition.SshKeyTypes) {
-                & $newFinding 'ItemSkipped' "SSH key type '$keyType' can't be converted (Ed25519, RSA or ECDSA only): the importer skips the key"
+                # Notes and other fields still become a Secure Note; only a
+                # key-only item disappears completely.
+                $sshFieldIds = @('private_key', 'public_key', 'fingerprint', 'key_type')
+                $survivors = @($fields | Where-Object { $_.id -notin $sshFieldIds -and (Get-PasswordMigrationUtf8Length -Value $_.value) -gt 0 })
+                if ($survivors.Count -gt 0) {
+                    & $newFinding 'SshKeyDropped' "SSH key type '$keyType' can't be converted (Ed25519, RSA or ECDSA only): the key is dropped, the other fields arrive as a Secure Note"
+                }
+                else {
+                    & $newFinding 'ItemSkipped' "SSH key type '$keyType' can't be converted (Ed25519, RSA or ECDSA only): the importer skips the item"
+                }
             }
         }
 

@@ -484,6 +484,20 @@ Describe 'Get-PasswordMigrationFinding edge cases' {
         $findings.Detail | Should -Be @("identity field 'full name' (longest name part) 701 bytes > 687 (limit 1,000 encrypted chars)")
     }
 
+    It 'reports an unconvertible SSH key with notes as a dropped key, not a skipped item' {
+        $item = [pscustomobject]@{
+            id = 'x'; title = 'DSA with notes'; category = 'SSH_KEY'; vault = [pscustomobject]@{ name = 'Private' }
+            fields = @(
+                [pscustomobject]@{ id = 'private_key'; type = 'SSHKEY'; label = 'private key'; value = 'key' }
+                [pscustomobject]@{ id = 'public_key'; type = 'STRING'; label = 'public key'; value = 'ssh-dss AAAA' }
+                [pscustomobject]@{ id = 'notesPlain'; type = 'STRING'; purpose = 'NOTES'; label = 'notesPlain'; value = 'server list' }
+            )
+        }
+        $findings = @(InModuleScope DotfilesHelpers -Parameters @{ Item = $item } { Get-PasswordMigrationFinding -Item $Item -Target Bitwarden })
+        $findings.Rule | Should -Be @('SSH key dropped')
+        $findings[0].Severity | Should -Be 'Warning'
+    }
+
     It 'applies the TOTP limit to the first one-time password on any item type' {
         $item = [pscustomobject]@{
             id = 'x'; title = 'Note with code'; category = 'SECURE_NOTE'; vault = [pscustomobject]@{ name = 'Private' }

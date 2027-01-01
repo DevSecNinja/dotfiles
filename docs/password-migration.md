@@ -123,14 +123,15 @@ Besides the length limits, the client-side importer
 silently drops or skips some data. In the owner's test, 2,103 of 2,104 items
 arrived and one was skipped without a reason. These are flagged too:
 
-| Rule                             | Severity | Why                                                                                            |
-| -------------------------------- | -------- | ---------------------------------------------------------------------------------------------- |
-| Field too long                   | Error    | One oversized value fails the whole import (HTTP 400).                                         |
-| Item skipped by importer         | Error    | Only file attachments (e.g. a Document item), no content, or an SSH key type it can't convert. |
-| Field near limit                 | Warning  | Within 6% of the limit; measured as safe-but-tight in a real import.                           |
-| File attachments dropped         | Warning  | The importer has no file support.                                                              |
-| Extra one-time passwords dropped | Info     | Only the first TOTP of an item is kept.                                                        |
-| Archived item imported as active | Info     | The export includes archived items; Bitwarden does not keep the archive state.                 |
+| Rule                             | Severity | Why                                                                                                |
+| -------------------------------- | -------- | -------------------------------------------------------------------------------------------------- |
+| Field too long                   | Error    | One oversized value fails the whole import (HTTP 400).                                             |
+| Item skipped by importer         | Error    | Only file attachments (e.g. a Document item), no content, or an SSH key type it can't convert.     |
+| Field near limit                 | Warning  | Within 6% of the limit; measured as safe-but-tight in a real import.                               |
+| File attachments dropped         | Warning  | The importer has no file support.                                                                  |
+| SSH key dropped                  | Warning  | An SSH key type it can't convert; the item's notes and other fields still arrive as a Secure Note. |
+| Extra one-time passwords dropped | Info     | Only the first TOTP of an item is kept.                                                            |
+| Archived item imported as active | Info     | The export includes archived items; Bitwarden does not keep the archive state.                     |
 
 ### `ApplePasswords`: 1Password for iOS Credential Exchange into Apple Passwords
 
