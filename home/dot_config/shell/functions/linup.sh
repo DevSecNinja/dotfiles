@@ -4,6 +4,8 @@
 linup() {
     local dry_run=false assume_yes=false manager="" failed=false reply
     local -a privilege=() brew_args=()
+    # shellcheck disable=SC2034  # consumed by log.sh
+    local LOG_TAG="linup"
 
     while [[ $# -gt 0 ]]; do
         case "$1" in

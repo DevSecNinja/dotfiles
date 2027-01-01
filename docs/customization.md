@@ -117,6 +117,10 @@ that require a full upgrade. APT updates require support for `--error-on=any`
 instead of upgrading against potentially stale indexes. The command does not
 restart the machine.
 
+Both helpers also log to the systemd journal through `log.sh`, tagged with
+their own name, so `journalctl -t linup` and `journalctl -t chezmoi-up` show
+past runs.
+
 After a successful `linup`, `macup`, or `winup`, a suggestion reminds you to
 run `czu` separately. Those commands do not update or apply dotfiles themselves.
 Existing automatic package upgrades during chezmoi apply remain unchanged.

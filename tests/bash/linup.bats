@@ -98,6 +98,19 @@ EOF
     [[ "$output" == *"Next: run 'czu'"* ]]
 }
 
+@test "linup: journal entries are tagged linup when run from an interactive shell" {
+    cat >"$MOCK_BIN/logger" <<'EOF'
+#!/bin/bash
+echo "logger $*" >>"$TRACE"
+EOF
+    chmod +x "$MOCK_BIN/logger"
+    LOG_JOURNAL=always run linup -n
+    [ "$status" -eq 0 ]
+    grep -q '^logger -t linup ' "$TRACE"
+    ! grep -q 'shell-log' "$TRACE"
+    [ -z "${LOG_TAG:-}" ]
+}
+
 @test "linup: declining the interactive prompt performs no updates" {
     if ! command -v python3 >/dev/null; then
         skip "python3 is required for pseudo-terminal testing"
