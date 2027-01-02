@@ -5,8 +5,16 @@
 # Tools are managed via mise (.mise.toml) and exposed through the mise shims
 # directory (~/.local/share/mise/shims), which is on PATH in the terminal, in
 # CI, and in the VS Code server (see .devcontainer/devcontainer.json). The
-# shims are self-contained, so commands call the tools directly without a
-# `mise exec --` prefix.
+# shims are self-contained, so this repo's commands call the tools directly
+# without a `mise exec --` prefix.
+
+# Shared hooks (actionlint, zizmor, yamlfmt, yamllint, shellcheck, shfmt,
+# dprint, gitleaks, cocogitto and the pre-push conflict check) come from
+# .lefthook/shared.toml, which config-sync overwrites. Add only this repo's own
+# hooks here; turn a shared one off with `skip = true` or narrow it with
+# `exclude` under its name. See "Shared hooks" in
+# config-sync/templates/README.md in DevSecNinja/.github.
+extends = [".lefthook/shared.toml"]
 
 [pre-commit]
 parallel = true
@@ -18,34 +26,17 @@ parallel = true
 # and flag `if my_function; then` and `x=$(cmd)` — idioms this shell library uses
 # deliberately throughout. Satisfying them would mean restructuring ~160 call
 # sites for no behavioral gain. .shellcheckrc is overwritten by the config sync,
-# so the exclusion lives here instead.
+# so the exclusion lives here instead: the shared shellcheck hook is skipped and
+# this repo runs its own under another name.
 [pre-commit.commands.shellcheck]
-run = "shellcheck -x --exclude=SC2310,SC2311,SC2312 {staged_files} && echo \"[OK] shellcheck checked matching shell scripts\""
-glob = ["**/*.sh", "**/*.bash"]
-exclude = '(.*\.zsh|.*zshrc|.*\.bats|.*\.tmpl)$'
+skip = true
 
-# Format shell scripts (excluding zsh, bats and chezmoi templates).
-# stage_fixed automatically re-stages files that shfmt rewrote so the
-# commit picks up the formatted content.
-#
-# Indentation is left to .editorconfig (`[*.sh] indent_size = 4`, spaces),
-# which is synced from the central config repo and matches the other repos in
-# the fleet.
-[pre-commit.commands.shfmt]
-run = "shfmt --write {staged_files} && echo \"[OK] shfmt checked/formatted matching shell scripts\""
-glob = ["**/*.sh", "**/*.bash"]
+[pre-commit.commands.shellcheck-dotfiles]
+run = "shellcheck -x --exclude=SC2310,SC2311,SC2312 -- {staged_files} && echo \"[OK] shellcheck checked matching shell scripts\""
+glob = ["*.sh", "*.bash", "**/*.sh", "**/*.bash"]
 exclude = '(.*\.zsh|.*zshrc|.*\.bats|.*\.tmpl)$'
-stage_fixed = true
 
 # Ensure shell scripts have the executable bit set
 [pre-commit.commands.file-set-execution-bit]
-run = "./home/dot_config/shell/functions/file-set-execution-bit.sh {staged_files}"
-glob = ["**/*.sh", "**/*.bash"]
-
-# Validate the commit message against Conventional Commits via cocogitto.
-# Mirrors the rule used by `cog bump` so messages that pass here will also
-# bump cleanly. See .github/skills/commit-and-release/SKILL.md.
-[commit-msg]
-
-[commit-msg.commands.cog-verify]
-run = "cog verify --file {1}"
+run = "./home/dot_config/shell/functions/file-set-execution-bit.sh -- {staged_files}"
+glob = ["*.sh", "*.bash", "**/*.sh", "**/*.bash"]

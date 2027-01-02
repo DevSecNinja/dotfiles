@@ -114,11 +114,11 @@ file-set-execution-bit() {
                         echo "🔍 Would make executable: ${filename}"
                     else
                         echo "🔧 Making executable: ${filename}"
-                        chmod +x "${filename}"
+                        chmod +x -- "${filename}"
                         # Update git index if file is tracked and we're in a git repo
-                        if [ "${check_all}" = false ] && git ls-files --error-unmatch "${filename}" >/dev/null 2>&1; then
+                        if [ "${check_all}" = false ] && git ls-files --error-unmatch -- "${filename}" >/dev/null 2>&1; then
                             git update-index --chmod=+x -- "${filename}"
-                        elif [ "${check_all}" = true ] && git rev-parse --git-dir >/dev/null 2>&1 && git ls-files --error-unmatch "${filename}" >/dev/null 2>&1; then
+                        elif [ "${check_all}" = true ] && git rev-parse --git-dir >/dev/null 2>&1 && git ls-files --error-unmatch -- "${filename}" >/dev/null 2>&1; then
                             git update-index --chmod=+x -- "${filename}"
                         fi
                     fi
