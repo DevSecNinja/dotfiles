@@ -66,7 +66,7 @@ jobs:
     steps:
       - name: Harden runner
         # renovate: datasource=github-tags depName=DevSecNinja/.github
-        uses: DevSecNinja/.github/actions/harden-runner@9e6978ed85eb8cc8dd453759de646468bc0febea # main
+        uses: DevSecNinja/.github/actions/harden-runner@5ab4d8ce820d8332430cbccc9a4a5cbcac4f6d1f # main
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
