@@ -359,6 +359,20 @@ Describe "DotfilesHelpers Module" {
             'Select-CdwtWithFzf'
             'Format-CdwtEntry'
             'Get-CdwtCompletion'
+            'Invoke-PasswordMigrationNative'
+            'Get-PasswordMigrationOpPath'
+            'Invoke-PasswordMigrationOp'
+            'Split-PasswordMigrationJsonStream'
+            'ConvertFrom-PasswordMigrationJson'
+            'Get-PasswordMigrationUtf8Length'
+            'Get-BitwardenMaxPlaintextLength'
+            'Format-PasswordMigrationCategory'
+            'Get-PasswordMigrationFinding'
+            'Get-PasswordMigrationWebsiteHost'
+            'Get-PasswordMigrationPrimaryUrl'
+            'ConvertTo-BitwardenTotpShape'
+            'Test-PasswordMigrationBlob'
+            'Get-PasswordMigrationVaultItem'
         )
 
         # Discover every top-level function defined across the Public files using

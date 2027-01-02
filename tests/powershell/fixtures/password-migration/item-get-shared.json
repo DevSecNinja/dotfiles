@@ -1,0 +1,32 @@
+{
+  "id": "itemsharedclean00000000001",
+  "title": "Shared clean",
+  "version": 1,
+  "vault": { "id": "vaultshared000000000000002", "name": "Shared" },
+  "category": "LOGIN",
+  "last_edited_by": "userfixture000000000000001",
+  "created_at": "2025-01-01T00:00:00Z",
+  "updated_at": "2025-01-01T00:00:00Z",
+  "additional_information": "fixture-user",
+  "fields": [
+    { "id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "fixture-user", "reference": "op://Shared/Shared clean/username" },
+    { "id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "FIXTURE-SECRET-DO-NOT-PRINT", "reference": "op://Shared/Shared clean/password" },
+    { "id": "notesPlain", "type": "STRING", "purpose": "NOTES", "label": "notesPlain", "reference": "op://Shared/Shared clean/notesPlain" }
+  ],
+  "urls": [{ "label": "website", "primary": true, "href": "https://shared.example.com" }]
+}
+{
+  "id": "itemwifi000000000000000001",
+  "title": "Home Wi-Fi",
+  "version": 1,
+  "vault": { "id": "vaultshared000000000000002", "name": "Shared" },
+  "category": "WIRELESS_ROUTER",
+  "last_edited_by": "userfixture000000000000001",
+  "created_at": "2025-01-01T00:00:00Z",
+  "updated_at": "2025-01-01T00:00:00Z",
+  "fields": [
+    { "id": "name", "type": "STRING", "label": "base station name", "value": "fixture-net" },
+    { "id": "password", "type": "CONCEALED", "label": "base station password", "value": "FIXTURE-SECRET-DO-NOT-PRINT" },
+    { "id": "notesPlain", "type": "STRING", "purpose": "NOTES", "label": "notesPlain" }
+  ]
+}

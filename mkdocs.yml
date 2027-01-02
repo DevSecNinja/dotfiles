@@ -72,6 +72,7 @@ nav:
       - GitHub Repository Configuration: github-repo-config.md
       - 1Password Shell Plugins: 1password-shell-plugins.md
       - SOPS Secrets (Windows): sops-secrets.md
+      - Password Migration Pre-check: password-migration.md
       - Git Commit Signing: git-signing.md
       - WSL: wsl.md
       - YubiKey: yubikey.md

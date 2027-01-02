@@ -1,0 +1,18 @@
+[
+  {
+    "id": "vaultprivate00000000000001",
+    "name": "Private",
+    "content_version": 42,
+    "created_at": "2024-01-01T00:00:00Z",
+    "updated_at": "2026-12-01T00:00:00Z",
+    "items": 15
+  },
+  {
+    "id": "vaultshared000000000000002",
+    "name": "Shared",
+    "content_version": 7,
+    "created_at": "2024-01-01T00:00:00Z",
+    "updated_at": "2026-12-01T00:00:00Z",
+    "items": 2
+  }
+]
