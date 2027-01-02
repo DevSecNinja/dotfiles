@@ -2,6 +2,46 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.7.0](https://github.com/DevSecNinja/dotfiles/compare/v0.6.0...v0.7.0) (2027-01-02)
+
+
+### Features
+
+* **chezmoi:** suggest dotfile updates after package upgrades ([#1140](https://github.com/DevSecNinja/dotfiles/issues/1140)) ([47ccdb9](https://github.com/DevSecNinja/dotfiles/commit/47ccdb9304b77316750d7c0166a0279d893da0f7))
+* configure VS Code as SOPS editor ([#805](https://github.com/DevSecNinja/dotfiles/issues/805)) ([06ff820](https://github.com/DevSecNinja/dotfiles/commit/06ff820443b25abd79669c268532922905994ca9))
+* **docs:** add AI commits badge ([#1046](https://github.com/DevSecNinja/dotfiles/issues/1046)) ([c8d492a](https://github.com/DevSecNinja/dotfiles/commit/c8d492abf2d539eec6ef3c8827e6b95b5fa5cf42))
+* **git:** add credential account switcher ([#814](https://github.com/DevSecNinja/dotfiles/issues/814)) ([416cf4c](https://github.com/DevSecNinja/dotfiles/commit/416cf4c862b73031099fa5d9a732178d60ad34af))
+* **github:** read the App key from a file and scope to release repos ([#1043](https://github.com/DevSecNinja/dotfiles/issues/1043)) ([4d4ec9f](https://github.com/DevSecNinja/dotfiles/commit/4d4ec9fb90226593122a91142c9f6c31a4a179d2))
+* **install:** add declarative package uninstall support ([#1009](https://github.com/DevSecNinja/dotfiles/issues/1009)) ([30ad7e3](https://github.com/DevSecNinja/dotfiles/commit/30ad7e30f5f4de85df99eaaf492adb0c8f6e30b3))
+* **install:** show hidden files in macOS Finder ([#869](https://github.com/DevSecNinja/dotfiles/issues/869)) ([c4e0b33](https://github.com/DevSecNinja/dotfiles/commit/c4e0b33ebd970db120d7f79ff51f7335e6a642a3))
+* **linux:** add linup update command ([#1146](https://github.com/DevSecNinja/dotfiles/issues/1146)) ([377fa5f](https://github.com/DevSecNinja/dotfiles/commit/377fa5fbd75fba1248e0e5aef0d66b3f673de2cb))
+* **powershell:** add SOPS 1Password helper (Invoke-SopsOp) ([#1164](https://github.com/DevSecNinja/dotfiles/issues/1164)) ([13f45af](https://github.com/DevSecNinja/dotfiles/commit/13f45af457ba5784efce0684ed77e0199749f0a4))
+* **pwsh:** pre-fill missing -Variable keys in Invoke-SopsOp Edit mode ([#1210](https://github.com/DevSecNinja/dotfiles/issues/1210)) ([45d1b3a](https://github.com/DevSecNinja/dotfiles/commit/45d1b3aa0182d9abae162ce6d9df17724da73cad))
+* **shell:** add cdwt to jump to a git worktree by branch or folder name ([#1252](https://github.com/DevSecNinja/dotfiles/issues/1252)) ([8f31f3e](https://github.com/DevSecNinja/dotfiles/commit/8f31f3e59cef7f3a0a68ec01c6b14cd6a7b2832a))
+* **ssh:** add the Orca agent server (svlazorca) to the SSH config ([#1259](https://github.com/DevSecNinja/dotfiles/issues/1259)) ([543010f](https://github.com/DevSecNinja/dotfiles/commit/543010fc39084130599bd11ef0795bd2ee6264d3))
+* **task:** add global MLX chat with automatic setup ([#923](https://github.com/DevSecNinja/dotfiles/issues/923)) ([311f1df](https://github.com/DevSecNinja/dotfiles/commit/311f1df395e8011314724c013e654e83e4a330ee))
+* **windows:** place package caches on the Dev Drive ([#1168](https://github.com/DevSecNinja/dotfiles/issues/1168)) ([6839a5c](https://github.com/DevSecNinja/dotfiles/commit/6839a5c4bcd84e5c34e52269b7af512527dfbfa3))
+* **windows:** show battery percentage in taskbar ([#984](https://github.com/DevSecNinja/dotfiles/issues/984)) ([bc6e360](https://github.com/DevSecNinja/dotfiles/commit/bc6e3607893201f07cca0fd482ca652228014e2e))
+* **winget:** show how old the newest skipped update is ([#1181](https://github.com/DevSecNinja/dotfiles/issues/1181)) ([1f463e8](https://github.com/DevSecNinja/dotfiles/commit/1f463e8eb7652a4dba7493581847874ca0ed53d6))
+* **winget:** show newer-version count and eligibility in soak skips ([#1192](https://github.com/DevSecNinja/dotfiles/issues/1192)) ([2e83cbc](https://github.com/DevSecNinja/dotfiles/commit/2e83cbc6a08be39680d97201e6b0870323d07bdf))
+* **winget:** soak new package versions before upgrading ([#1092](https://github.com/DevSecNinja/dotfiles/issues/1092)) ([afa65b0](https://github.com/DevSecNinja/dotfiles/commit/afa65b01e92c13b9afac2386cdf4cacb2194b154))
+* **wsl:** manage larger .wslconfig profile on shared-agent hosts ([#1257](https://github.com/DevSecNinja/dotfiles/issues/1257)) ([e632dc6](https://github.com/DevSecNinja/dotfiles/commit/e632dc6dd23d4a963300a002aa5df764e2521b86))
+
+
+### Bug Fixes
+
+* **ci:** drop the workflow-level write grant from config-sync ([#1178](https://github.com/DevSecNinja/dotfiles/issues/1178)) ([8d5bdb6](https://github.com/DevSecNinja/dotfiles/commit/8d5bdb6c8c8e92f5e120ad2464249638f34a54d9))
+* **ci:** limit GITHUB_TOKEN to contents: read in ci.yaml ([#1071](https://github.com/DevSecNinja/dotfiles/issues/1071)) ([9c1df6d](https://github.com/DevSecNinja/dotfiles/commit/9c1df6d6a3866c2cd72802aa56becf808e2fdc1a))
+* **ci:** make lint and chezmoi tests pass with the [#1135](https://github.com/DevSecNinja/dotfiles/issues/1135) tool bumps ([#1269](https://github.com/DevSecNinja/dotfiles/issues/1269)) ([6fbe032](https://github.com/DevSecNinja/dotfiles/commit/6fbe032a2d42abc5990793cb169a672e9666d788))
+* **fastfetch:** hide read-only disks on WSL ([#1151](https://github.com/DevSecNinja/dotfiles/issues/1151)) ([111b1a8](https://github.com/DevSecNinja/dotfiles/commit/111b1a8b745e1a958f42b4e5fce7e6b7a6e1c109))
+* **github:** align the repo baseline ruleset with steward-default-branch ([#1045](https://github.com/DevSecNinja/dotfiles/issues/1045)) ([16f747d](https://github.com/DevSecNinja/dotfiles/commit/16f747d1dc0b60d508468e5c60d5bc900565c834))
+* **linup:** tag journal entries as linup ([#1290](https://github.com/DevSecNinja/dotfiles/issues/1290)) ([f83117d](https://github.com/DevSecNinja/dotfiles/commit/f83117da4f31b56e716191fb7d2859c0c62a44ec))
+* **macos:** correct package installation and optional offers ([#1139](https://github.com/DevSecNinja/dotfiles/issues/1139)) ([4918031](https://github.com/DevSecNinja/dotfiles/commit/4918031fe300454ec10a048ab42454d9a7d68d85))
+* **mlx:** address cache recovery and Python compatibility reviews ([#927](https://github.com/DevSecNinja/dotfiles/issues/927)) ([0a6f919](https://github.com/DevSecNinja/dotfiles/commit/0a6f919419b7d01f3936b8eace25d52a925b5b8b))
+* preserve Git verification keys and support macOS Bash ([#871](https://github.com/DevSecNinja/dotfiles/issues/871)) ([532c84c](https://github.com/DevSecNinja/dotfiles/commit/532c84c675394ae0da6e596dcc9f647a2ed1949a))
+* **shell:** source cargo env only when rustup is installed ([#1144](https://github.com/DevSecNinja/dotfiles/issues/1144)) ([786f928](https://github.com/DevSecNinja/dotfiles/commit/786f9285fbcd655711520b54ad81b3df9c4d0b70))
+* **windows:** re-deploy PowerShell profile loader via run_onchange ([#1052](https://github.com/DevSecNinja/dotfiles/issues/1052)) ([74aab8d](https://github.com/DevSecNinja/dotfiles/commit/74aab8d9ea713d6089603ca72b3fcba29a923d94))
+
 ## [0.6.0](https://github.com/DevSecNinja/dotfiles/compare/v0.5.0...v0.6.0) (2026-07-01)
 
 
