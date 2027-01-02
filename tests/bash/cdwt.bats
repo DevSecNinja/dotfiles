@@ -157,6 +157,83 @@ cdwt_fish() {
 	[ "$output" = "${CDWT_BASE}/projects/alpha" ]
 }
 
+# git_spy -> put a git wrapper first on PATH that logs every call to
+# ${BATS_TEST_TMPDIR}/git.log before running the real git.
+git_spy() {
+	local real_git
+	real_git="$(command -v git)"
+	mkdir -p "${BATS_TEST_TMPDIR}/bin"
+	printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s/git.log"\nexec "%s" "$@"\n' \
+		"${BATS_TEST_TMPDIR}" "${real_git}" >"${BATS_TEST_TMPDIR}/bin/git"
+	chmod +x "${BATS_TEST_TMPDIR}/bin/git"
+	: >"${BATS_TEST_TMPDIR}/git.log"
+	export PATH="${BATS_TEST_TMPDIR}/bin:${PATH}"
+}
+
+@test "cdwt: overlapping roots list and query each repository once" {
+	git_spy
+	# projects twice, plus their parent, which reaches projects/alpha too.
+	local roots="${CDWT_BASE}/projects:${CDWT_BASE}/projects:${CDWT_BASE}"
+
+	CDWT_ROOTS="${roots}" cdwt_bash alpha
+	[ "$status" -eq 0 ]
+	[ "$output" = "${CDWT_BASE}/projects/alpha" ]
+	# The exact folder match still takes the fast path: no git at all.
+	[ ! -s "${BATS_TEST_TMPDIR}/git.log" ]
+
+	CDWT_ROOTS="${roots}" cdwt_bash feature-one-long
+	[ "$status" -eq 0 ]
+	[ "$output" = "${CDWT_BASE}/worktrees/alpha/folder-one" ]
+	[ "$(grep -c "/projects/alpha worktree list" "${BATS_TEST_TMPDIR}/git.log")" -eq 1 ]
+
+	run env CDWT_ROOTS="${roots}" bash -c "source '${SH_FN}'; cdwt --list"
+	[ "$status" -eq 0 ]
+	[ -z "$(printf '%s\n' "$output" | awk '{ print $NF }' | sort | uniq -d)" ]
+
+	: >"${BATS_TEST_TMPDIR}/git.log"
+	CDWT_ROOTS="${roots}" cdwt_fish feature-one-long
+	[ "$status" -eq 0 ]
+	[ "$output" = "${CDWT_BASE}/worktrees/alpha/folder-one" ]
+	[ "$(grep -c "/projects/alpha worktree list" "${BATS_TEST_TMPDIR}/git.log")" -eq 1 ]
+}
+
+# fzf_spy -> put an fzf stand-in first on PATH that records its arguments, one
+# per line, in ${BATS_TEST_TMPDIR}/fzf.args and picks the first candidate.
+fzf_spy() {
+	mkdir -p "${BATS_TEST_TMPDIR}/bin"
+	printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"%s/fzf.args"\nhead -n 1\n' \
+		"${BATS_TEST_TMPDIR}" >"${BATS_TEST_TMPDIR}/bin/fzf"
+	chmod +x "${BATS_TEST_TMPDIR}/bin/fzf"
+	export PATH="${BATS_TEST_TMPDIR}/bin:${PATH}"
+}
+
+@test "cdwt: the fzf picker matches the query literally" {
+	fzf_spy
+	local entry
+	entry="$(printf "it's^\$!|\t-\t/x/it's")"
+
+	run bash -c "source '${SH_FN}'; printf '%s\n' \"\$1\" | _cdwt_pick \"\$2\"" _ "${entry}" "it's^\$!|"
+	[ "$status" -eq 0 ]
+	[ "$output" = "/x/it's" ]
+	grep -qx -- '--no-extended' "${BATS_TEST_TMPDIR}/fzf.args"
+	grep -qxF -- "--query=it's^\$!|" "${BATS_TEST_TMPDIR}/fzf.args"
+
+	# Without a query the picker keeps fzf's extended search for typing.
+	run bash -c "source '${SH_FN}'; printf '%s\n' \"\$1\" | _cdwt_pick" _ "${entry}"
+	[ "$status" -eq 0 ]
+	[ "$output" = "/x/it's" ]
+	run grep -qx -- '--no-extended' "${BATS_TEST_TMPDIR}/fzf.args"
+	[ "$status" -ne 0 ]
+
+	if command -v fish >/dev/null 2>&1; then
+		run fish --no-config -c "source '${FISH_FN}'; _cdwt_pick \$argv[2] \$argv[1]" "${entry}" "it's^\$!|"
+		[ "$status" -eq 0 ]
+		[ "$output" = "/x/it's" ]
+		grep -qx -- '--no-extended' "${BATS_TEST_TMPDIR}/fzf.args"
+		grep -qxF -- "--query=it's^\$!|" "${BATS_TEST_TMPDIR}/fzf.args"
+	fi
+}
+
 @test "cdwt: --list shows checkouts with branches and skips non-repos" {
 	run bash -c "source '${SH_FN}'; cdwt --list"
 	[ "$status" -eq 0 ]
