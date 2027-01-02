@@ -1,0 +1,149 @@
+[
+  {
+    "passwordHistory": null, "revisionDate": "2027-01-01T00:00:00.000Z", "creationDate": "2027-01-01T00:00:00.000Z", "deletedDate": null, "archivedDate": null,
+    "object": "item", "id": "bwclean", "organizationId": null, "folderId": "folder-private", "type": 1, "reprompt": 0,
+    "name": "Clean Login", "notes": "SENTINEL-note-clean", "favorite": false,
+    "login": { "uris": [{ "match": null, "uri": "https://clean.example.com" }], "username": "alice", "password": "SENTINEL-pw-clean", "totp": null, "passwordRevisionDate": null, "fido2Credentials": [] },
+    "collectionIds": []
+  },
+  {
+    "object": "item", "id": "bwpwdrift", "organizationId": null, "folderId": "folder-private", "type": 1, "reprompt": 0,
+    "name": "Password Drift", "notes": null, "favorite": false,
+    "login": { "uris": [{ "match": null, "uri": "https://drift.example.com" }], "username": "carol", "password": "SENTINEL-pw-bitwarden", "totp": null, "fido2Credentials": [] },
+    "collectionIds": []
+  },
+  {
+    "object": "item", "id": "bwuserdrift", "organizationId": null, "folderId": "folder-private", "type": 1, "reprompt": 0,
+    "name": "User Drift", "notes": null, "favorite": false,
+    "login": { "uris": [{ "match": null, "uri": "https://user.example.com" }], "username": "dave2", "password": "SENTINEL-pw-user", "totp": null, "fido2Credentials": [] },
+    "collectionIds": []
+  },
+  {
+    "object": "item", "id": "bwtotpok", "organizationId": null, "folderId": "folder-private", "type": 1, "reprompt": 0,
+    "name": "Totp Kept", "notes": null, "favorite": false,
+    "login": { "uris": [], "username": "erin", "password": "SENTINEL-pw-totp-ok", "totp": "jbsw y3dp ehpk 3pxp", "fido2Credentials": [] },
+    "collectionIds": []
+  },
+  {
+    "object": "item", "id": "bwtotplost", "organizationId": null, "folderId": "folder-private", "type": 1, "reprompt": 0,
+    "name": "Totp Lost", "notes": null, "favorite": false,
+    "login": { "uris": [], "username": "erin", "password": "SENTINEL-pw-totp-lost", "totp": null, "fido2Credentials": [] },
+    "collectionIds": []
+  },
+  {
+    "object": "item", "id": "bwtotpdrift", "organizationId": null, "folderId": "folder-private", "type": 1, "reprompt": 0,
+    "name": "Totp Drift", "notes": null, "favorite": false,
+    "login": { "uris": [], "username": "erin", "password": "SENTINEL-pw-totp-drift", "totp": "otpauth://totp/Fixture?secret=MFRGGZDFMZTWQ2LK", "fido2Credentials": [] },
+    "collectionIds": []
+  },
+  {
+    "object": "item", "id": "bwnotes", "organizationId": null, "folderId": "folder-private", "type": 2, "reprompt": 0,
+    "name": "Notes Drift", "notes": "SENTINEL-notes-b", "favorite": false, "secureNote": { "type": 0 },
+    "collectionIds": []
+  },
+  {
+    "object": "item", "id": "bwnotesext", "organizationId": null, "folderId": "folder-private", "type": 2, "reprompt": 0,
+    "name": "Notes Extended", "notes": "SENTINEL-line1\nRecovery: SENTINEL-extra", "favorite": false, "secureNote": { "type": 0 },
+    "collectionIds": []
+  },
+  {
+    "object": "item", "id": "bwurls", "organizationId": null, "folderId": "folder-private", "type": 1, "reprompt": 0,
+    "name": "Multi URL", "notes": null, "favorite": false,
+    "login": { "uris": [{ "match": null, "uri": "https://a.example.com/" }], "username": "gina", "password": "SENTINEL-pw-urls", "totp": null, "fido2Credentials": [] },
+    "collectionIds": []
+  },
+  {
+    "object": "item", "id": "bwfields", "organizationId": null, "folderId": "folder-private", "type": 1, "reprompt": 0,
+    "name": "Custom Fields", "notes": "hint: SENTINEL-hint-in-notes", "favorite": false,
+    "fields": [
+      { "name": "PIN", "value": "SENTINEL-1234", "type": 1, "linkedId": null },
+      { "name": "recovery email", "value": "SENTINEL-other@example.com", "type": 0, "linkedId": null },
+      { "name": "Linked", "value": null, "type": 3, "linkedId": 100 }
+    ],
+    "login": { "uris": [{ "match": null, "uri": "https://fields.example.com" }], "username": "frank", "password": "SENTINEL-pw-fields", "totp": null, "fido2Credentials": [] },
+    "collectionIds": []
+  },
+  {
+    "object": "item", "id": "bwpasskey", "organizationId": null, "folderId": "folder-private", "type": 1, "reprompt": 0,
+    "name": "Passkey Login", "notes": null, "favorite": false,
+    "login": { "uris": [{ "match": null, "uri": "https://passkey.example.com" }], "username": "hank", "password": "SENTINEL-pw-passkey", "totp": null, "fido2Credentials": [] },
+    "collectionIds": []
+  },
+  {
+    "object": "item", "id": "bwpasskeyok", "organizationId": null, "folderId": "folder-private", "type": 1, "reprompt": 0,
+    "name": "Passkey Kept", "notes": null, "favorite": false,
+    "login": {
+      "uris": [{ "match": null, "uri": "https://kept.example.com" }], "username": "hank", "password": "SENTINEL-pw-passkey-ok", "totp": null,
+      "fido2Credentials": [{ "credentialId": "fixture-credential", "keyType": "public-key", "keyAlgorithm": "ECDSA", "keyCurve": "P-256", "keyValue": "SENTINEL-key", "rpId": "kept.example.com", "userName": "hank", "counter": "0", "discoverable": "true", "creationDate": "2027-01-01T00:00:00.000Z" }]
+    },
+    "collectionIds": []
+  },
+  {
+    "object": "item", "id": "bwdoc", "organizationId": null, "folderId": "folder-private", "type": 2, "reprompt": 0,
+    "name": "Tax return", "notes": null, "favorite": false, "secureNote": { "type": 0 },
+    "collectionIds": []
+  },
+  {
+    "object": "item", "id": "bwcard", "organizationId": null, "folderId": "folder-private", "type": 3, "reprompt": 0,
+    "name": "Bank card", "notes": null, "favorite": false,
+    "card": { "cardholderName": "Fixture Holder", "brand": "Visa", "number": "SENTINEL-41111111", "expMonth": "12", "expYear": "2030", "code": "SENTINEL-cvv" },
+    "collectionIds": []
+  },
+  {
+    "object": "item", "id": "bwcardnote", "organizationId": null, "folderId": "folder-private", "type": 2, "reprompt": 0,
+    "name": "Card As Note", "notes": "cardholder name: SENTINEL-holder", "favorite": false, "secureNote": { "type": 0 },
+    "collectionIds": []
+  },
+  {
+    "object": "item", "id": "bwarchived", "organizationId": null, "folderId": "folder-private", "type": 1, "reprompt": 0,
+    "name": "Old Archived", "notes": null, "favorite": false,
+    "login": { "uris": [], "username": "ivan", "password": "SENTINEL-pw-archived", "totp": null, "fido2Credentials": [] },
+    "collectionIds": []
+  },
+  {
+    "object": "item", "id": "bwtags", "organizationId": null, "folderId": "folder-private", "type": 1, "reprompt": 0,
+    "name": "Tagged", "notes": null, "favorite": false,
+    "login": { "uris": [], "username": "judy", "password": "SENTINEL-pw-tags", "totp": null, "fido2Credentials": [] },
+    "collectionIds": []
+  },
+  {
+    "object": "item", "id": "bwdup-a", "organizationId": null, "folderId": "folder-private", "type": 1, "reprompt": 0,
+    "name": "Duplicate", "notes": null, "favorite": false,
+    "login": { "uris": [{ "match": null, "uri": "https://dup.example.com" }], "username": "dup", "password": "SENTINEL-dup-2", "totp": null, "fido2Credentials": [] },
+    "collectionIds": []
+  },
+  {
+    "object": "item", "id": "bwdup-b", "organizationId": null, "folderId": "folder-private", "type": 1, "reprompt": 0,
+    "name": "Duplicate", "notes": null, "favorite": false,
+    "login": { "uris": [{ "match": null, "uri": "https://dup.example.com" }], "username": "dup", "password": "SENTINEL-dup-1", "totp": null, "fido2Credentials": [] },
+    "collectionIds": []
+  },
+  {
+    "object": "item", "id": "bwwifi", "organizationId": null, "folderId": null, "type": 2, "reprompt": 0,
+    "name": "Home Wi-Fi", "notes": null, "favorite": false, "secureNote": { "type": 0 },
+    "fields": [
+      { "name": "network name", "value": "SENTINEL-net", "type": 0, "linkedId": null },
+      { "name": "wireless network password", "value": "SENTINEL-wifi", "type": 1, "linkedId": null }
+    ],
+    "collectionIds": []
+  },
+  {
+    "object": "item", "id": "bwidentity", "organizationId": null, "folderId": "folder-private", "type": 4, "reprompt": 0,
+    "name": "Me", "notes": null, "favorite": false,
+    "identity": { "title": null, "firstName": "SENTINEL-first", "middleName": null, "lastName": null, "address1": "SENTINEL Street 1", "address2": null, "address3": null, "city": "Utrecht", "state": null, "postalCode": "1234AB", "country": "NL" },
+    "fields": [{ "name": "birth date", "value": "2000-01-01", "type": 0, "linkedId": null }],
+    "collectionIds": []
+  },
+  {
+    "object": "item", "id": "bwssh", "organizationId": null, "folderId": "folder-private", "type": 5, "reprompt": 0,
+    "name": "Deploy key", "notes": null, "favorite": false,
+    "sshKey": { "privateKey": "SENTINEL-pk", "publicKey": "ssh-ed25519 AAAAFIXTURE", "keyFingerprint": "SHA256:FIXTURE" },
+    "collectionIds": []
+  },
+  {
+    "object": "item", "id": "bwonly", "organizationId": null, "folderId": "folder-private", "type": 1, "reprompt": 0,
+    "name": "Bitwarden Only", "notes": null, "favorite": false,
+    "login": { "uris": [], "username": "zed", "password": "SENTINEL-pw-only", "totp": null, "fido2Credentials": [] },
+    "collectionIds": []
+  }
+]

@@ -70,6 +70,7 @@ nav:
       - Shell Logging: logging.md
       - GitHub Copilot CLI: copilot-cli.md
       - GitHub Repository Configuration: github-repo-config.md
+      - Password Migration Comparison: password-migration-comparison.md
       - 1Password Shell Plugins: 1password-shell-plugins.md
       - SOPS Secrets (Windows): sops-secrets.md
       - Git Commit Signing: git-signing.md

@@ -1,0 +1,395 @@
+[
+  {
+    "id": "opclean",
+    "title": "Clean Login",
+    "version": 1,
+    "vault": {
+      "id": "vaultprivate",
+      "name": "Private"
+    },
+    "category": "LOGIN",
+    "last_edited_by": "userfixture",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-06-01T00:00:00Z",
+    "additional_information": "alice",
+    "urls": [
+      {
+        "primary": true,
+        "href": "https://clean.example.com"
+      }
+    ]
+  },
+  {
+    "id": "opmissing",
+    "title": "Missing Login",
+    "version": 1,
+    "vault": {
+      "id": "vaultprivate",
+      "name": "Private"
+    },
+    "category": "LOGIN",
+    "last_edited_by": "userfixture",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-06-01T00:00:00Z",
+    "additional_information": "bob",
+    "urls": [
+      {
+        "primary": true,
+        "href": "https://missing.example.com"
+      }
+    ]
+  },
+  {
+    "id": "oppwdrift",
+    "title": "Password Drift",
+    "version": 1,
+    "vault": {
+      "id": "vaultprivate",
+      "name": "Private"
+    },
+    "category": "LOGIN",
+    "last_edited_by": "userfixture",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-06-01T00:00:00Z",
+    "additional_information": "carol",
+    "urls": [
+      {
+        "primary": true,
+        "href": "https://drift.example.com"
+      }
+    ]
+  },
+  {
+    "id": "opuserdrift",
+    "title": "User Drift",
+    "version": 1,
+    "vault": {
+      "id": "vaultprivate",
+      "name": "Private"
+    },
+    "category": "LOGIN",
+    "last_edited_by": "userfixture",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-06-01T00:00:00Z",
+    "additional_information": "dave",
+    "urls": [
+      {
+        "primary": true,
+        "href": "https://user.example.com"
+      }
+    ]
+  },
+  {
+    "id": "optotpok",
+    "title": "Totp Kept",
+    "version": 1,
+    "vault": {
+      "id": "vaultprivate",
+      "name": "Private"
+    },
+    "category": "LOGIN",
+    "last_edited_by": "userfixture",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-06-01T00:00:00Z",
+    "additional_information": "erin"
+  },
+  {
+    "id": "optotplost",
+    "title": "Totp Lost",
+    "version": 1,
+    "vault": {
+      "id": "vaultprivate",
+      "name": "Private"
+    },
+    "category": "LOGIN",
+    "last_edited_by": "userfixture",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-06-01T00:00:00Z",
+    "additional_information": "erin"
+  },
+  {
+    "id": "optotpdrift",
+    "title": "Totp Drift",
+    "version": 1,
+    "vault": {
+      "id": "vaultprivate",
+      "name": "Private"
+    },
+    "category": "LOGIN",
+    "last_edited_by": "userfixture",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-06-01T00:00:00Z",
+    "additional_information": "erin"
+  },
+  {
+    "id": "opnotes",
+    "title": "Notes Drift",
+    "version": 1,
+    "vault": {
+      "id": "vaultprivate",
+      "name": "Private"
+    },
+    "category": "SECURE_NOTE",
+    "last_edited_by": "userfixture",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-06-01T00:00:00Z"
+  },
+  {
+    "id": "opnotesext",
+    "title": "Notes Extended",
+    "version": 1,
+    "vault": {
+      "id": "vaultprivate",
+      "name": "Private"
+    },
+    "category": "SECURE_NOTE",
+    "last_edited_by": "userfixture",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-06-01T00:00:00Z"
+  },
+  {
+    "id": "opurls",
+    "title": "Multi URL",
+    "version": 1,
+    "vault": {
+      "id": "vaultprivate",
+      "name": "Private"
+    },
+    "category": "LOGIN",
+    "last_edited_by": "userfixture",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-06-01T00:00:00Z",
+    "additional_information": "gina",
+    "urls": [
+      {
+        "primary": true,
+        "href": "https://www.a.example.com"
+      },
+      {
+        "href": "https://b.example.org/login"
+      }
+    ]
+  },
+  {
+    "id": "opfields",
+    "title": "Custom Fields",
+    "version": 1,
+    "vault": {
+      "id": "vaultprivate",
+      "name": "Private"
+    },
+    "category": "LOGIN",
+    "last_edited_by": "userfixture",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-06-01T00:00:00Z",
+    "additional_information": "frank",
+    "urls": [
+      {
+        "primary": true,
+        "href": "https://fields.example.com"
+      }
+    ]
+  },
+  {
+    "id": "oppasskey",
+    "title": "Passkey Login",
+    "version": 1,
+    "vault": {
+      "id": "vaultprivate",
+      "name": "Private"
+    },
+    "category": "LOGIN",
+    "last_edited_by": "userfixture",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-06-01T00:00:00Z",
+    "additional_information": "hank",
+    "urls": [
+      {
+        "primary": true,
+        "href": "https://passkey.example.com"
+      }
+    ]
+  },
+  {
+    "id": "oppasskeyok",
+    "title": "Passkey Kept",
+    "version": 1,
+    "vault": {
+      "id": "vaultprivate",
+      "name": "Private"
+    },
+    "category": "LOGIN",
+    "last_edited_by": "userfixture",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-06-01T00:00:00Z",
+    "additional_information": "hank",
+    "urls": [
+      {
+        "primary": true,
+        "href": "https://kept.example.com"
+      }
+    ]
+  },
+  {
+    "id": "opdoc",
+    "title": "Tax return",
+    "version": 1,
+    "vault": {
+      "id": "vaultprivate",
+      "name": "Private"
+    },
+    "category": "DOCUMENT",
+    "last_edited_by": "userfixture",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-06-01T00:00:00Z"
+  },
+  {
+    "id": "opcard",
+    "title": "Bank card",
+    "version": 1,
+    "vault": {
+      "id": "vaultprivate",
+      "name": "Private"
+    },
+    "category": "CREDIT_CARD",
+    "last_edited_by": "userfixture",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-06-01T00:00:00Z"
+  },
+  {
+    "id": "opcardnote",
+    "title": "Card As Note",
+    "version": 1,
+    "vault": {
+      "id": "vaultprivate",
+      "name": "Private"
+    },
+    "category": "CREDIT_CARD",
+    "last_edited_by": "userfixture",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-06-01T00:00:00Z"
+  },
+  {
+    "id": "oparchived",
+    "title": "Old Archived",
+    "version": 1,
+    "vault": {
+      "id": "vaultprivate",
+      "name": "Private"
+    },
+    "category": "LOGIN",
+    "state": "ARCHIVED",
+    "last_edited_by": "userfixture",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-06-01T00:00:00Z",
+    "additional_information": "ivan"
+  },
+  {
+    "id": "oparchivedok",
+    "title": "Archived Kept",
+    "version": 1,
+    "vault": {
+      "id": "vaultprivate",
+      "name": "Private"
+    },
+    "category": "LOGIN",
+    "state": "ARCHIVED",
+    "last_edited_by": "userfixture",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-06-01T00:00:00Z",
+    "additional_information": "ivan"
+  },
+  {
+    "id": "optags",
+    "title": "Tagged",
+    "version": 1,
+    "vault": {
+      "id": "vaultprivate",
+      "name": "Private"
+    },
+    "category": "LOGIN",
+    "last_edited_by": "userfixture",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-06-01T00:00:00Z",
+    "additional_information": "judy"
+  },
+  {
+    "id": "opdup1",
+    "title": "Duplicate",
+    "version": 1,
+    "vault": {
+      "id": "vaultprivate",
+      "name": "Private"
+    },
+    "category": "LOGIN",
+    "last_edited_by": "userfixture",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-06-01T00:00:00Z",
+    "additional_information": "dup",
+    "urls": [
+      {
+        "primary": true,
+        "href": "https://dup.example.com"
+      }
+    ]
+  },
+  {
+    "id": "opdup2",
+    "title": "Duplicate",
+    "version": 1,
+    "vault": {
+      "id": "vaultprivate",
+      "name": "Private"
+    },
+    "category": "LOGIN",
+    "last_edited_by": "userfixture",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-06-01T00:00:00Z",
+    "additional_information": "dup",
+    "urls": [
+      {
+        "primary": true,
+        "href": "https://dup.example.com"
+      }
+    ]
+  },
+  {
+    "id": "opwifi",
+    "title": "Home Wi-Fi",
+    "version": 1,
+    "vault": {
+      "id": "vaultshared",
+      "name": "Shared"
+    },
+    "category": "WIRELESS_ROUTER",
+    "last_edited_by": "userfixture",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-06-01T00:00:00Z"
+  },
+  {
+    "id": "opidentity",
+    "title": "Me",
+    "version": 1,
+    "vault": {
+      "id": "vaultprivate",
+      "name": "Private"
+    },
+    "category": "IDENTITY",
+    "last_edited_by": "userfixture",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-06-01T00:00:00Z"
+  },
+  {
+    "id": "opssh",
+    "title": "Deploy key",
+    "version": 1,
+    "vault": {
+      "id": "vaultprivate",
+      "name": "Private"
+    },
+    "category": "SSH_KEY",
+    "last_edited_by": "userfixture",
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-06-01T00:00:00Z"
+  }
+]

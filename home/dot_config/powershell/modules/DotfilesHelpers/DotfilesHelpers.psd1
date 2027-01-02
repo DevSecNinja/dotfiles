@@ -86,6 +86,9 @@
         'Get-GitHubAppCredential'
         'Get-CloudflareCredential'
 
+        # Password manager migration comparison (1Password -> Bitwarden)
+        'Compare-PasswordMigration'
+
         # SOPS secrets via 1Password
         'Invoke-SopsOp'
     )

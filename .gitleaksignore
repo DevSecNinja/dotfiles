@@ -1,2 +1,5 @@
 # Fake test fixture value in commit d13d69a (replaced in the follow-up commit).
 d13d69a9338508d3bd588575ef85092fce5b2243:tests/powershell/SopsSecrets.E2E.Tests.ps1:generic-api-key:281
+
+# Fake SSH key fixture value in commit 3b18244 (replaced in the follow-up commit).
+3b18244851d87cdbbd28bd2aa7806a4019cca1ca:tests/powershell/fixtures/password-comparison/bw-items.json:generic-api-key:140
