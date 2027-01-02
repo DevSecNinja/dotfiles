@@ -98,6 +98,28 @@ EOF
     [[ "$output" == *"Next: run 'czu'"* ]]
 }
 
+@test "linup: journal entries are tagged linup when run from an interactive shell" {
+    cat >"$MOCK_BIN/logger" <<'EOF'
+#!/bin/bash
+echo "logger $*" >>"$TRACE"
+EOF
+    chmod +x "$MOCK_BIN/logger"
+    unset LOG_TAG
+    # Called directly, not through `run`, so a leaked global LOG_TAG would be
+    # visible in this shell.
+    LOG_JOURNAL=always linup -n >/dev/null
+    if [[ -n "${LOG_TAG+set}" ]]; then
+        echo "LOG_TAG leaked into the calling shell: ${LOG_TAG}" >&2
+        return 1
+    fi
+    grep -q '^logger -t linup ' "$TRACE"
+    if grep '^logger ' "$TRACE" | grep -qv '^logger -t linup '; then
+        echo "journal entries with another tag:" >&2
+        grep '^logger ' "$TRACE" | grep -v '^logger -t linup ' >&2
+        return 1
+    fi
+}
+
 @test "linup: declining the interactive prompt performs no updates" {
     if ! command -v python3 >/dev/null; then
         skip "python3 is required for pseudo-terminal testing"
